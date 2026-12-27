@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">词汇海</string>
+    <string name="title_activity_main">词汇海</string>
+    <string name="package_name">xyz.lifemuseum.cihuihai</string>
+    <string name="custom_url_scheme">xyz.lifemuseum.cihuihai</string>
+</resources>

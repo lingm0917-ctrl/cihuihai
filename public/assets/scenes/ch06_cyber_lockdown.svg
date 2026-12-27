@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#060914"/>
+      <stop offset="50%" stop-color="#10172D"/>
+      <stop offset="100%" stop-color="#090D1A"/>
+    </linearGradient>
+    <radialGradient id="doorGlow" cx="50%" cy="46%" r="40%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#F43F5E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#090D1A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floorStrip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="vignette" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B1020" stop-opacity="0.25"/>
+      <stop offset="70%" stop-color="#0B1020" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <rect width="960" height="540" fill="url(#doorGlow)"/>
+
+  <!-- Perspective corridor floor & ceiling -->
+  <polygon points="370,355 590,355 960,540 0,540" fill="#0B1224"/>
+  <polygon points="370,130 590,130 960,0 0,0" fill="#080D1B"/>
+
+  <!-- Left server monoliths -->
+  <g fill="#0E172A" stroke="#1E293B" stroke-width="2">
+    <polygon points="0,20 135,70 135,470 0,520"/>
+    <polygon points="155,78 265,112 265,418 155,460"/>
+    <polygon points="282,118 355,140 355,375 282,410"/>
+  </g>
+  <!-- Right server monoliths -->
+  <g fill="#0E172A" stroke="#1E293B" stroke-width="2">
+    <polygon points="960,20 825,70 825,470 960,520"/>
+    <polygon points="805,78 695,112 695,418 805,460"/>
+    <polygon points="678,118 605,140 605,375 678,410"/>
+  </g>
+
+  <!-- Server status LEDs -->
+  <g fill="#38BDF8" opacity="0.65">
+    <rect x="40" y="130" width="52" height="4" rx="2"/><rect x="40" y="150" width="38" height="4" rx="2"/>
+    <rect x="180" y="165" width="48" height="4" rx="2"/><rect x="180" y="185" width="32" height="4" rx="2"/>
+    <rect x="868" y="130" width="52" height="4" rx="2"/><rect x="880" y="150" width="40" height="4" rx="2"/>
+    <rect x="732" y="165" width="48" height="4" rx="2"/><rect x="748" y="185" width="32" height="4" rx="2"/>
+  </g>
+  <g fill="#F43F5E" opacity="0.85">
+    <circle cx="115" cy="132" r="3.5"/><circle cx="245" cy="167" r="3"/>
+    <circle cx="845" cy="132" r="3.5"/><circle cx="715" cy="167" r="3"/>
+  </g>
+
+  <!-- Sealed armored airlock door -->
+  <rect x="372" y="135" width="216" height="222" rx="8" fill="#0C1427" stroke="#F59E0B" stroke-width="2.5" opacity="0.9"/>
+  <line x1="480" y1="138" x2="480" y2="354" stroke="#334155" stroke-width="3"/>
+  <circle cx="480" cy="246" r="34" fill="#111C35" stroke="#F59E0B" stroke-width="3"/>
+  <circle cx="480" cy="246" r="16" fill="none" stroke="#F43F5E" stroke-width="2.5" stroke-dasharray="6 5"/>
+
+  <!-- Floor amber diagnostic light strips -->
+  <polygon points="415,360 427,360 220,540 175,540" fill="url(#floorStrip)" opacity="0.6"/>
+  <polygon points="545,360 533,360 740,540 785,540" fill="url(#floorStrip)" opacity="0.6"/>
+  <rect width="960" height="540" fill="url(#vignette)"/>
+</svg>

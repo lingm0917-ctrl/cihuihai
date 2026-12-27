@@ -1,0 +1,53 @@
+# Dependencies & builds
+node_modules/
+dist/
+deploy-dist/
+.vite/
+
+# Local & production secrets / environment files
+.env
+.env.*
+!.env.example
+!.env.capacitor.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Android signing keys, local paths, generated Capacitor web assets & build outputs
+android/keystore/
+android/keystore.properties
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android-release/
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Backend runtime data, media assets, caches & Python venv
+backend/.venv/
+backend/venv/
+backend/data/
+backend/media/
+backend/**/__pycache__/
+backend/.pytest_cache/
+backend/seeds/vocab_22_ocr.json
+backend/seeds/vocab_22_clean.json
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Private keys, archives, copyrighted source books & OS files
+*.pem
+*.key
+*.pdf
+*.tar
+*.tar.gz
+*.zip
+.DS_Store
+Thumbs.db

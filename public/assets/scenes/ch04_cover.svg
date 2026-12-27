@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#070C19"/>
+      <stop offset="55%" stop-color="#131E36"/>
+      <stop offset="100%" stop-color="#0B1020"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="55%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="30%" cy="65%" r="44%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vig" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B1020" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#0B1020" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <rect width="960" height="540" fill="url(#g1)"/>
+  <rect width="960" height="540" fill="url(#g2)"/>
+  
+        <circle cx="670" cy="200" r="145" fill="#1E1B4B" stroke="#818CF8" stroke-width="2" opacity="0.75"/>
+        <path d="M535 168 Q670 198 805 162 M528 210 Q670 242 812 205 M548 252 Q670 278 790 248" fill="none" stroke="#F59E0B" stroke-width="6" opacity="0.32"/>
+        <ellipse cx="320" cy="310" rx="220" ry="52" fill="none" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="8 8" opacity="0.5"/>
+        <rect x="260" y="294" width="68" height="16" rx="4" fill="#1E293B" stroke="#F59E0B" stroke-width="1.8"/>
+        <rect x="210" y="298" width="42" height="8" fill="#38BDF8" opacity="0.6"/>
+        <rect x="336" y="298" width="42" height="8" fill="#38BDF8" opacity="0.6"/>
+        <circle cx="294" cy="302" r="5" fill="#FCD34D"/>
+        <g fill="#E2E8F0" opacity="0.7"><circle cx="120" cy="90" r="2"/><circle cx="230" cy="140" r="1.5"/><circle cx="410" cy="75" r="2"/><circle cx="170" cy="220" r="1.5"/><circle cx="860" cy="90" r="2"/></g>
+        
+  <rect width="960" height="540" fill="url(#vig)"/>
+</svg>

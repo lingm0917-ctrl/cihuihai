@@ -1,0 +1,307 @@
+[
+  {
+    "id": "ch01_nature_geography",
+    "order": 1,
+    "titleZh": "自然地理",
+    "titleEn": "Nature & Geography",
+    "subtitleGenre": "极地求生 · Polar Survival",
+    "coverSceneKey": "ch01_cover",
+    "recommendedGenres": [
+      "survival",
+      "mystery"
+    ],
+    "themeAccent": "#10B981",
+    "playable": true
+  },
+  {
+    "id": "ch02_botany_flora",
+    "order": 2,
+    "titleZh": "植物研究",
+    "titleEn": "Botany & Flora",
+    "subtitleGenre": "雨林温室谜案 · Botanical Vault",
+    "coverSceneKey": "ch02_cover",
+    "recommendedGenres": [
+      "mystery",
+      "survival"
+    ],
+    "themeAccent": "#22C55E",
+    "playable": true
+  },
+  {
+    "id": "ch03_wildlife_zoology",
+    "order": 3,
+    "titleZh": "动物保护",
+    "titleEn": "Wildlife & Conservation",
+    "subtitleGenre": "东非保护区追踪 · Savanna Watch",
+    "coverSceneKey": "ch03_cover",
+    "recommendedGenres": [
+      "survival",
+      "mystery"
+    ],
+    "themeAccent": "#84CC16",
+    "playable": true
+  },
+  {
+    "id": "ch04_space_exploration",
+    "order": 4,
+    "titleZh": "太空探索",
+    "titleEn": "Space Exploration",
+    "subtitleGenre": "木卫二深空电报 · Signal from Europa",
+    "coverSceneKey": "ch04_cover",
+    "recommendedGenres": [
+      "scifi",
+      "survival"
+    ],
+    "themeAccent": "#818CF8",
+    "playable": true
+  },
+  {
+    "id": "ch05_education_campus",
+    "order": 5,
+    "titleZh": "学校教育",
+    "titleEn": "Education & Campus",
+    "subtitleGenre": "伦敦留学轻喜剧 · 3 AM Rescue",
+    "coverSceneKey": "ch05_cover",
+    "recommendedGenres": [
+      "sitcom",
+      "mystery"
+    ],
+    "themeAccent": "#F59E0B",
+    "playable": true
+  },
+  {
+    "id": "ch06_tech_innovation",
+    "order": 6,
+    "titleZh": "科技发明",
+    "titleEn": "Tech & Innovation",
+    "subtitleGenre": "密室算法疑云 · Midnight Vault",
+    "coverSceneKey": "ch06_cover",
+    "recommendedGenres": [
+      "mystery",
+      "scifi"
+    ],
+    "themeAccent": "#38BDF8",
+    "playable": true
+  },
+  {
+    "id": "ch07_culture_history",
+    "order": 7,
+    "titleZh": "文化历史",
+    "titleEn": "Culture & History",
+    "subtitleGenre": "大英博物馆手稿 · The Missing Folio",
+    "coverSceneKey": "ch07_cover",
+    "recommendedGenres": [
+      "mystery"
+    ],
+    "themeAccent": "#D97706",
+    "playable": true
+  },
+  {
+    "id": "ch08_language_evolution",
+    "order": 8,
+    "titleZh": "语言演化",
+    "titleEn": "Language Evolution",
+    "subtitleGenre": "密码破译室 · Cipher Room",
+    "coverSceneKey": "ch08_cover",
+    "recommendedGenres": [
+      "mystery",
+      "sitcom"
+    ],
+    "themeAccent": "#A78BFA",
+    "playable": true
+  },
+  {
+    "id": "ch09_leisure_sports",
+    "order": 9,
+    "titleZh": "娱乐运动",
+    "titleEn": "Leisure & Sports",
+    "subtitleGenre": "温布尔登幕后 · Centre Court",
+    "coverSceneKey": "ch09_cover",
+    "recommendedGenres": [
+      "sitcom",
+      "business"
+    ],
+    "themeAccent": "#FB923C",
+    "playable": true
+  },
+  {
+    "id": "ch10_materials_objects",
+    "order": 10,
+    "titleZh": "物品材料",
+    "titleEn": "Objects & Materials",
+    "subtitleGenre": "工匠修复坊 · Artisan Workshop",
+    "coverSceneKey": "ch10_cover",
+    "recommendedGenres": [
+      "mystery",
+      "scifi"
+    ],
+    "themeAccent": "#94A3B8",
+    "playable": true
+  },
+  {
+    "id": "ch11_fashion_trends",
+    "order": 11,
+    "titleZh": "时尚潮流",
+    "titleEn": "Fashion & Trends",
+    "subtitleGenre": "米兰秀场前夜 · Runway Eve",
+    "coverSceneKey": "ch11_cover",
+    "recommendedGenres": [
+      "business",
+      "sitcom"
+    ],
+    "themeAccent": "#F472B6",
+    "playable": true
+  },
+  {
+    "id": "ch12_diet_health",
+    "order": 12,
+    "titleZh": "饮食健康",
+    "titleEn": "Diet & Nutrition",
+    "subtitleGenre": "深夜味觉实验室 · Culinary Lab",
+    "coverSceneKey": "ch12_cover",
+    "recommendedGenres": [
+      "sitcom",
+      "mystery"
+    ],
+    "themeAccent": "#34D399",
+    "playable": true
+  },
+  {
+    "id": "ch13_architecture",
+    "order": 13,
+    "titleZh": "建筑场所",
+    "titleEn": "Architecture & Urban",
+    "subtitleGenre": "百年剧场蓝图 · Blueprint Mystery",
+    "coverSceneKey": "ch13_cover",
+    "recommendedGenres": [
+      "mystery",
+      "business"
+    ],
+    "themeAccent": "#EAB308",
+    "playable": true
+  },
+  {
+    "id": "ch14_transport_travel",
+    "order": 14,
+    "titleZh": "交通旅行",
+    "titleEn": "Transport & Travel",
+    "subtitleGenre": "夜行快车误点夜 · Night Express",
+    "coverSceneKey": "ch14_cover",
+    "recommendedGenres": [
+      "mystery",
+      "sitcom"
+    ],
+    "themeAccent": "#06B6D4",
+    "playable": true
+  },
+  {
+    "id": "ch15_government_policy",
+    "order": 15,
+    "titleZh": "国家政府",
+    "titleEn": "Government & Policy",
+    "subtitleGenre": "市政厅危机公关 · Policy Crisis",
+    "coverSceneKey": "ch15_cover",
+    "recommendedGenres": [
+      "business",
+      "mystery"
+    ],
+    "themeAccent": "#6366F1",
+    "playable": true
+  },
+  {
+    "id": "ch16_society_economy",
+    "order": 16,
+    "titleZh": "社会经济",
+    "titleEn": "Society & Economy",
+    "subtitleGenre": "金融城 48 小时 · City Meltdown",
+    "coverSceneKey": "ch16_cover",
+    "recommendedGenres": [
+      "business"
+    ],
+    "themeAccent": "#F59E0B",
+    "playable": true
+  },
+  {
+    "id": "ch17_law_crime",
+    "order": 17,
+    "titleZh": "法律法规",
+    "titleEn": "Law & Justice",
+    "subtitleGenre": "伦敦庭审反转 · Final Verdict",
+    "coverSceneKey": "ch17_cover",
+    "recommendedGenres": [
+      "mystery",
+      "business"
+    ],
+    "themeAccent": "#EF4444",
+    "playable": true
+  },
+  {
+    "id": "ch18_conflict_security",
+    "order": 18,
+    "titleZh": "沙场争锋",
+    "titleEn": "Conflict & Security",
+    "subtitleGenre": "停火谈判桌 · Ceasefire Protocol",
+    "coverSceneKey": "ch18_cover",
+    "recommendedGenres": [
+      "mystery",
+      "survival"
+    ],
+    "themeAccent": "#F43F5E",
+    "playable": true
+  },
+  {
+    "id": "ch19_social_roles",
+    "order": 19,
+    "titleZh": "社会角色",
+    "titleEn": "Social Roles",
+    "subtitleGenre": "伦敦合租观察日记 · Flatmates",
+    "coverSceneKey": "ch19_cover",
+    "recommendedGenres": [
+      "sitcom"
+    ],
+    "themeAccent": "#EC4899",
+    "playable": true
+  },
+  {
+    "id": "ch20_behavior_actions",
+    "order": 20,
+    "titleZh": "行为动作",
+    "titleEn": "Human Behavior",
+    "subtitleGenre": "行为心理实验 · Mind Game",
+    "coverSceneKey": "ch20_cover",
+    "recommendedGenres": [
+      "mystery",
+      "sitcom"
+    ],
+    "themeAccent": "#14B8A6",
+    "playable": true
+  },
+  {
+    "id": "ch21_mind_wellness",
+    "order": 21,
+    "titleZh": "身心健康",
+    "titleEn": "Mind & Wellness",
+    "subtitleGenre": "午夜诊疗室 · Night Clinic",
+    "coverSceneKey": "ch21_cover",
+    "recommendedGenres": [
+      "sitcom",
+      "mystery"
+    ],
+    "themeAccent": "#2DD4BF",
+    "playable": true
+  },
+  {
+    "id": "ch22_time_logic",
+    "order": 22,
+    "titleZh": "时间逻辑",
+    "titleEn": "Time & Logic",
+    "subtitleGenre": "钟楼循环事件 · Clocktower Loop",
+    "coverSceneKey": "ch22_cover",
+    "recommendedGenres": [
+      "scifi",
+      "mystery"
+    ],
+    "themeAccent": "#C084FC",
+    "playable": true
+  }
+]
