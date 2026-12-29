@@ -133,6 +133,7 @@ export function LexiconPage() {
 
   // Hydrated words fetched by IDs (for learned words across chapters + synonym hops)
   const [extraWords, setExtraWords] = useState<Record<string, VocabWord>>({});
+  const attemptedHydrateIdsRef = useRef<Set<string>>(new Set());
 
   // Word Knowledge Note & 1-Hop Constellation state
   const [focusWord, setFocusWord] = useState<VocabWord | null>(null);
@@ -191,18 +192,38 @@ export function LexiconPage() {
   const bookChapters = effectiveBook === "dk_10000" ? dkChapters : ieltsChapters;
   const bookChapterIds = useMemo(() => new Set(bookChapters.map((c) => c.id)), [bookChapters]);
 
-  // Hydrate any learned/reviewed words from cloud progress that aren't in local store yet
+  // Compute only truly un-attempted missing learned word IDs (stable primitive key prevents fetch loops)
+  const missingLearnedIdsKey = useMemo(() => {
+    if (!cloudOnline) return "";
+    const missing: string[] = [];
+    for (const p of Object.values(progressMap)) {
+      if (
+        p.status !== "new" &&
+        !mergedWordMap[p.wordId] &&
+        !attemptedHydrateIdsRef.current.has(p.wordId)
+      ) {
+        missing.push(p.wordId);
+      }
+    }
+    missing.sort();
+    return missing.slice(0, 80).join(",");
+  }, [cloudOnline, mergedWordMap, progressMap]);
+
+  // Hydrate missing learned words AT MOST ONCE per wordId
   useEffect(() => {
-    if (!cloudOnline) return;
-    const missingIds = Object.values(progressMap)
-      .filter((p) => p.status !== "new" && !mergedWordMap[p.wordId])
-      .map((p) => p.wordId)
-      .slice(0, 80);
-    if (missingIds.length === 0) return;
+    if (!cloudOnline || !missingLearnedIdsKey) return;
+    const idsToFetch = missingLearnedIdsKey
+      .split(",")
+      .filter((id) => id && !attemptedHydrateIdsRef.current.has(id));
+    if (idsToFetch.length === 0) return;
+
+    for (const id of idsToFetch) {
+      attemptedHydrateIdsRef.current.add(id);
+    }
 
     let cancelled = false;
     void apiClient
-      .fetchWordsByIds(missingIds)
+      .fetchWordsByIds(idsToFetch)
       .then((rows) => {
         if (cancelled || rows.length === 0) return;
         setExtraWords((prev) => {
@@ -218,7 +239,7 @@ export function LexiconPage() {
     return () => {
       cancelled = true;
     };
-  }, [cloudOnline, mergedWordMap, progressMap]);
+  }, [cloudOnline, missingLearnedIdsKey]);
 
   // Honor jump target from MapPage ("词海" button on any chapter -> straight into Screen 2)
   useEffect(() => {
@@ -421,12 +442,13 @@ export function LexiconPage() {
     return rich ?? bookWords[0] ?? null;
   }, [backlinkIndex, bookWords, focusWord, recentRailWords]);
 
-  // Auto-load visual mnemonic for Screen 3 active word
+  // Auto-load visual mnemonic ONCE when entering Screen 3 for a word
+  const activeFocusWordId = activeFocusWord?.id ?? null;
   useEffect(() => {
-    if (view !== "note" || !activeFocusWord || !cloudOnline) return;
-    if (wordVisuals[activeFocusWord.id]?.status === "ready") return;
-    void ensureWordVisual(activeFocusWord.id);
-  }, [activeFocusWord, cloudOnline, ensureWordVisual, view, wordVisuals]);
+    if (view !== "note" || !activeFocusWordId || !cloudOnline) return;
+    if (useAppStore.getState().wordVisuals[activeFocusWordId]?.status === "ready") return;
+    void ensureWordVisual(activeFocusWordId);
+  }, [activeFocusWordId, cloudOnline, ensureWordVisual, view]);
 
   const constellationNodes = useMemo(() => {
     if (!activeFocusWord) return [];
@@ -499,6 +521,11 @@ export function LexiconPage() {
           lemma: gloss.lemma || syn,
           zh: gloss.zh,
           en: gloss.en
+        });
+      } catch {
+        setTransientSynonym({
+          lemma: syn,
+          zh: "暂时无法连接词海服务，可稍后重试收录"
         });
       } finally {
         setLoadingNodeLabel(null);
