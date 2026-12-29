@@ -94,6 +94,11 @@ export function LexiconPage() {
     preferences,
     cloudOnline,
     cloudUser,
+    cloudChapters,
+    cloudWordsByChapter,
+    customWords,
+    savedEpisodes,
+    cloudEpisodes,
     wordVisuals,
     visualLoadingIds,
     getChapters,
@@ -148,11 +153,28 @@ export function LexiconPage() {
     en?: string;
   } | null>(null);
 
-  const allChapters = getChapters();
-  const storeWords = getAllWords();
-  const storeWordMap = getAllWordMap();
-  const allEpisodes = getAllEpisodes();
-  const now = Date.now();
+  // Stable memoized snapshots keyed to actual store slices (prevents render-loop churn)
+  const allChapters = useMemo(
+    () => getChapters(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cloudChapters, cloudWordsByChapter, customWords, getChapters]
+  );
+  const storeWords = useMemo(
+    () => getAllWords(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cloudWordsByChapter, customWords, getAllWords]
+  );
+  const storeWordMap = useMemo(
+    () => getAllWordMap(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cloudWordsByChapter, customWords, getAllWordMap]
+  );
+  const allEpisodes = useMemo(
+    () => getAllEpisodes(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savedEpisodes, cloudEpisodes, getAllEpisodes]
+  );
+  const now = useMemo(() => Date.now(), [progressMap]);
 
   const episodeMap = useMemo(
     () => Object.fromEntries(allEpisodes.map((ep) => [ep.id, ep])),
@@ -275,7 +297,13 @@ export function LexiconPage() {
     return () => window.clearTimeout(t);
   }, [query]);
 
-  // Server search when search bar has a query
+  // Keep latest offline word pool in refs so search effect depends strictly on primitive query params
+  const mergedWordsRef = useRef(mergedWords);
+  mergedWordsRef.current = mergedWords;
+  const bookChapterIdsRef = useRef(bookChapterIds);
+  bookChapterIdsRef.current = bookChapterIds;
+
+  // Server search when search bar has a query (fires ONCE per settled query/book change)
   useEffect(() => {
     if (!searchOpen || !debouncedQuery) {
       setSearchResults([]);
@@ -285,16 +313,17 @@ export function LexiconPage() {
     if (!cloudOnline) {
       const q = debouncedQuery.toLowerCase();
       setSearchResults(
-        mergedWords
+        mergedWordsRef.current
           .filter(
             (w) =>
-              bookChapterIds.has(w.chapterId) &&
+              bookChapterIdsRef.current.has(w.chapterId) &&
               (w.lemma.toLowerCase().includes(q) ||
                 w.coreMeaningZh.toLowerCase().includes(q) ||
                 w.ieltsSynonyms.some((s) => s.toLowerCase().includes(q)))
           )
           .slice(0, 30)
       );
+      setSearchLoading(false);
       return;
     }
     let cancelled = false;
@@ -313,7 +342,7 @@ export function LexiconPage() {
     return () => {
       cancelled = true;
     };
-  }, [bookChapterIds, cloudOnline, debouncedQuery, effectiveBook, mergedWords, searchOpen]);
+  }, [cloudOnline, debouncedQuery, effectiveBook, searchOpen]);
 
   // Words belonging to current bookshelf
   const bookWords = useMemo(

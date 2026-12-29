@@ -86,12 +86,13 @@ export function StagePage() {
     });
   }, [activeEpisode, cloudOnline, ensureEpisodeWordsLoaded, prewarmEpisodeVisuals]);
 
-  // Ensure visual mnemonic exists when user inspects a target word
+  // Ensure visual mnemonic exists ONCE when user inspects a target word
+  const inspectedWordId = inspectedWord?.wordId ?? null;
   useEffect(() => {
-    if (!inspectedWord?.wordId || !cloudOnline) return;
-    if (wordVisuals[inspectedWord.wordId]?.status === "ready") return;
-    void ensureWordVisual(inspectedWord.wordId);
-  }, [inspectedWord?.wordId, cloudOnline, wordVisuals, ensureWordVisual]);
+    if (!inspectedWordId || !cloudOnline) return;
+    if (useAppStore.getState().wordVisuals[inspectedWordId]?.status === "ready") return;
+    void ensureWordVisual(inspectedWordId);
+  }, [inspectedWordId, cloudOnline, ensureWordVisual]);
 
   // Silently prewarm target words for this episode once lemmas are resolved
   const targetLemmasKey = activeEpisode
