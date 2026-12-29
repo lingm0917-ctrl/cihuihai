@@ -51,6 +51,7 @@ export function SettingsPage() {
     cloudUser,
     syncing,
     lastSyncedAt,
+    bootstrap,
     setAuthModalOpen,
     logoutCloud,
     syncWithCloud,
@@ -59,6 +60,7 @@ export function SettingsPage() {
     importBackupJson
   } = useAppStore();
   const audioState = useAudioState();
+  const [reconnecting, setReconnecting] = useState(false);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [testState, setTestState] = useState<{
@@ -188,11 +190,31 @@ export function SettingsPage() {
               </div>
               <button
                 type="button"
-                disabled={!cloudOnline}
-                onClick={() => setAuthModalOpen(true)}
-                className="lg-btn-primary h-11 w-full rounded-full text-[15px] font-semibold disabled:opacity-40"
+                disabled={reconnecting}
+                onClick={async () => {
+                  if (cloudOnline) {
+                    setAuthModalOpen(true);
+                    return;
+                  }
+                  setReconnecting(true);
+                  try {
+                    await bootstrap();
+                  } finally {
+                    setReconnecting(false);
+                  }
+                }}
+                className="lg-btn-primary flex h-11 w-full items-center justify-center gap-1.5 rounded-full text-[15px] font-semibold disabled:opacity-50"
               >
-                {cloudOnline ? "登录 / 注册云端账号" : "未连接后端服务"}
+                {reconnecting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    正在连接云端服务...
+                  </>
+                ) : cloudOnline ? (
+                  "登录 / 注册云端账号"
+                ) : (
+                  "重新连接云端服务"
+                )}
               </button>
             </div>
           )}

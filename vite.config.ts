@@ -1,7 +1,35 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+
+/**
+ * Emits a self-destructing sw.js in Capacitor builds so any zombie Workbox
+ * Service Worker from an older build is immediately purged and unregistered.
+ */
+function capacitorSwKillSwitchPlugin(): Plugin {
+  return {
+    name: "capacitor-sw-kill-switch",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "sw.js",
+        source: [
+          'self.addEventListener("install", () => { self.skipWaiting(); });',
+          'self.addEventListener("activate", (event) => {',
+          "  event.waitUntil((async () => {",
+          "    const keys = await caches.keys();",
+          "    await Promise.all(keys.map((k) => caches.delete(k)));",
+          "    await self.registration.unregister();",
+          '    const clients = await self.clients.matchAll({ type: "window" });',
+          "    for (const c of clients) c.navigate(c.url);",
+          "  })());",
+          "});"
+        ].join("\n")
+      });
+    }
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const isCapacitorApp = mode === "capacitor";
@@ -11,7 +39,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       ...(isCapacitorApp
-        ? []
+        ? [capacitorSwKillSwitchPlugin()]
         : [
             VitePWA({
               registerType: "autoUpdate",
