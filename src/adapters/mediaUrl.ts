@@ -1,5 +1,11 @@
-const rawApiBase =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") || "/api/v1";
+import { Capacitor } from "@capacitor/core";
+
+const DEFAULT_NATIVE_ORIGIN = "https://lexi.lifemuseum.xyz";
+const isNative = Capacitor.isNativePlatform();
+
+const envApiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "");
+
+const rawApiBase = envApiBase || (isNative ? `${DEFAULT_NATIVE_ORIGIN}/api/v1` : "/api/v1");
 
 export const API_BASE = rawApiBase;
 
@@ -14,7 +20,8 @@ function inferOriginFromApiBase(base: string): string {
 
 export const MEDIA_ORIGIN =
   (import.meta.env.VITE_MEDIA_ORIGIN as string | undefined)?.replace(/\/+$/, "") ||
-  inferOriginFromApiBase(rawApiBase);
+  inferOriginFromApiBase(rawApiBase) ||
+  (isNative ? DEFAULT_NATIVE_ORIGIN : "");
 
 /**
  * Resolve backend media URLs (`/media/dk/...`, `/media/audio/...`, `/media/words/...`)
