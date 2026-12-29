@@ -52,7 +52,8 @@ export function MapPage() {
   } = useAppStore();
   const launchEpisode = useSessionStore((s) => s.launchEpisode);
 
-  const [expandedChapterId, setExpandedChapterId] = useState<string | null>(null);
+  // undefined = not initialized yet for current shelf; null = explicitly collapsed by user
+  const [expandedChapterId, setExpandedChapterId] = useState<string | null | undefined>(undefined);
   const [genTarget, setGenTarget] = useState<{
     id: string;
     order: number;
@@ -121,12 +122,14 @@ export function MapPage() {
     return ch ? { episode: ep, chapter: ch } : null;
   }, [allEpisodes, currentChapters, stats.completedEpisodeIds]);
 
-  // Default expand the active chapter (the one in continueEntry or the first ordered chapter)
+  // Default expand the active chapter ONCE per bookshelf without overriding user collapse (null)
   useEffect(() => {
+    if (expandedChapterId === null) return;
     const belongs =
-      expandedChapterId && currentChapters.some((c) => c.id === expandedChapterId);
-    if (!belongs) {
-      setExpandedChapterId(continueEntry?.chapter.id ?? orderedChapters[0]?.id ?? null);
+      expandedChapterId !== undefined &&
+      currentChapters.some((c) => c.id === expandedChapterId);
+    if (!belongs && orderedChapters.length > 0) {
+      setExpandedChapterId(continueEntry?.chapter.id ?? orderedChapters[0].id);
     }
   }, [currentChapters, continueEntry?.chapter.id, expandedChapterId, orderedChapters]);
 
@@ -246,7 +249,7 @@ export function MapPage() {
             value={effectiveBook}
             onChange={(book) => {
               setActiveBook(book);
-              setExpandedChapterId(null);
+              setExpandedChapterId(undefined);
             }}
             options={[
               { value: "ielts_22", label: `雅思真经 · ${ieltsChapters.length}章` },
