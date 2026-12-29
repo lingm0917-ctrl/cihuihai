@@ -78,6 +78,17 @@ export interface WordLookupAndAddResult {
   source: string;
 }
 
+export interface WordGraphPayload {
+  wordId: string;
+  synonyms: string[];
+  antonyms: string[];
+  wordFamily: string[];
+  collocations: string[];
+  dkSceneTitle?: string | null;
+  dkScenePeers: VocabWord[];
+  hydratedWords: VocabWord[];
+}
+
 export interface CatalogBootstrapPayload {
   catalogVersion: string;
   registrationMode: "open" | "invite_only";
@@ -303,6 +314,10 @@ class ApiClient {
     return this.request<VocabWord[]>(
       `/words?ids=${encodeURIComponent(unique.join(","))}&limit=${unique.length}`
     );
+  }
+
+  fetchWordGraph(wordId: string): Promise<WordGraphPayload> {
+    return this.request<WordGraphPayload>(`/words/${encodeURIComponent(wordId)}/graph`);
   }
 
   fetchEpisodes(chapterId?: string): Promise<EpisodeScript[]> {

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import api_error, get_current_user, get_optional_user
-from app.models.entities import Chapter, Episode, SceneAsset, User, VocabWord
+from app.models.entities import Chapter, Episode, SceneAsset, User, VocabWord, WordVisualAsset
 from app.schemas.contracts import (
     CatalogBootstrapResponse,
     ChapterOut,
@@ -17,13 +17,23 @@ from app.schemas.contracts import (
     GlossResponse,
     SceneAssetOut,
     VocabWordOut,
+    WordGraphResponse,
 )
 from app.services.gloss_service import lookup_gloss
 
 router = APIRouter(tags=["catalog"])
 
 
+def _parse_relations(raw) -> tuple[list[str], list[str]]:
+    if not isinstance(raw, dict):
+        return [], []
+    ants = [str(x).strip() for x in (raw.get("antonyms") or []) if str(x).strip()]
+    fams = [str(x).strip() for x in (raw.get("wordFamily") or []) if str(x).strip()]
+    return ants, fams
+
+
 def _word_to_out(w: VocabWord) -> VocabWordOut:
+    antonyms, word_family = _parse_relations(w.relations_json)
     return VocabWordOut(
         id=w.id,
         lemma=w.lemma,
@@ -34,6 +44,8 @@ def _word_to_out(w: VocabWord) -> VocabWordOut:
         englishCue=w.english_cue,
         etymologyHint=w.etymology_hint,
         ieltsSynonyms=list(w.ielts_synonyms_json or []),
+        antonyms=antonyms,
+        wordFamily=word_family,
         collocations=list(w.collocations_json or []),
         bandLevel=w.band_level,
         chapterId=w.chapter_id,
@@ -169,6 +181,89 @@ async def search_all_words(
         stmt = stmt.order_by(VocabWord.chapter_id.asc(), VocabWord.lemma.asc(), VocabWord.id.asc())
     rows = (await db.scalars(stmt.offset(offset).limit(limit))).all()
     return [_word_to_out(w) for w in rows]
+
+
+@router.get("/words/{word_id}/graph", response_model=WordGraphResponse)
+async def get_word_graph(
+    word_id: str,
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    word = await db.get(VocabWord, word_id)
+    if not word:
+        raise api_error(status.HTTP_404_NOT_FOUND, "WORD_NOT_FOUND", "词条不存在。")
+
+    synonyms = [str(x).strip() for x in (word.ielts_synonyms_json or []) if str(x).strip()]
+    antonyms, word_family = _parse_relations(word.relations_json)
+    collocations = [str(x).strip() for x in (word.collocations_json or []) if str(x).strip()]
+
+    # Hydrate any synonym / antonym / wordFamily terms that exist in our 7,737-word DB
+    lookup_terms = list({t.lower() for t in (synonyms + antonyms + word_family) if t})
+    hydrated_rows: list[VocabWord] = []
+    if lookup_terms:
+        h_stmt = select(VocabWord).where(
+            func.lower(VocabWord.lemma).in_(lookup_terms),
+            or_(
+                VocabWord.owner_user_id.is_(None),
+                VocabWord.owner_user_id == user.id if user else False,
+            ),
+        )
+        hydrated_rows = list((await db.scalars(h_stmt)).all())
+
+    # Guard against unambiguous cross-POS mismatches on hydrated synonyms/antonyms
+    poses_by_lemma: dict[str, set[str]] = {}
+    for hw in hydrated_rows:
+        poses_by_lemma.setdefault(hw.lemma.lower(), set()).add(hw.pos)
+
+    def _filter_same_pos(terms: list[str]) -> list[str]:
+        if word.pos == "phr.":
+            return terms
+        cleaned: list[str] = []
+        for t in terms:
+            known = poses_by_lemma.get(t.lower())
+            if known and word.pos not in known and "phr." not in known:
+                continue
+            cleaned.append(t)
+        return cleaned
+
+    synonyms = _filter_same_pos(synonyms)
+    antonyms = _filter_same_pos(antonyms)
+
+    # DK Same-Scene Visual Plate Peers (zero-cost genuine scene-level neighbors!)
+    dk_scene_title: str | None = None
+    dk_peers: list[VocabWord] = []
+    vis = await db.get(WordVisualAsset, word.id)
+    if vis and vis.dk_title:
+        dk_scene_title = vis.dk_title
+        peer_stmt = (
+            select(VocabWord)
+            .join(WordVisualAsset, WordVisualAsset.word_id == VocabWord.id)
+            .where(
+                WordVisualAsset.dk_title == vis.dk_title,
+                VocabWord.id != word.id,
+                or_(
+                    VocabWord.owner_user_id.is_(None),
+                    VocabWord.owner_user_id == user.id if user else False,
+                ),
+            )
+            .order_by(
+                case((VocabWord.pos == word.pos, 0), else_=1),
+                VocabWord.lemma.asc(),
+            )
+            .limit(8)
+        )
+        dk_peers = list((await db.scalars(peer_stmt)).all())
+
+    return WordGraphResponse(
+        wordId=word.id,
+        synonyms=synonyms,
+        antonyms=antonyms,
+        wordFamily=word_family,
+        collocations=collocations,
+        dkSceneTitle=dk_scene_title,
+        dkScenePeers=[_word_to_out(w) for w in dk_peers],
+        hydratedWords=[_word_to_out(w) for w in hydrated_rows],
+    )
 
 
 @router.get("/episodes")

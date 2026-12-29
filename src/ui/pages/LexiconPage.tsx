@@ -26,7 +26,7 @@ import {
   Sparkles,
   Volume2
 } from "lucide-react";
-import { apiClient } from "../../adapters/apiClient";
+import { apiClient, type WordGraphPayload } from "../../adapters/apiClient";
 import { lookupQuickGlossOnline } from "../../adapters/quickGlossLookup";
 import { speechSynthesizer, useAudioState } from "../../adapters/webSpeechTts";
 import type { MasteryStatus, VocabWord } from "../../domain/vocab";
@@ -140,7 +140,9 @@ export function LexiconPage() {
 
   // Hydrated words fetched by IDs (for learned words across chapters + synonym hops)
   const [extraWords, setExtraWords] = useState<Record<string, VocabWord>>({});
+  const [wordGraphs, setWordGraphs] = useState<Record<string, WordGraphPayload>>({});
   const attemptedHydrateIdsRef = useRef<Set<string>>(new Set());
+  const attemptedGraphIdsRef = useRef<Set<string>>(new Set());
 
   // Word Knowledge Note & 1-Hop / Full-Screen Freeform Constellation state
   const [freeformOpen, setFreeformOpen] = useState(false);
@@ -474,13 +476,44 @@ export function LexiconPage() {
     return rich ?? bookWords[0] ?? null;
   }, [backlinkIndex, bookWords, focusWord, recentRailWords]);
 
-  // Auto-load visual mnemonic ONCE when entering Screen 3 for a word
+  // Auto-load visual mnemonic & verified semantic graph ONCE when viewing Screen 3 or Freeform Canvas
   const activeFocusWordId = activeFocusWord?.id ?? null;
   useEffect(() => {
     if (view !== "note" || !activeFocusWordId || !cloudOnline) return;
     if (useAppStore.getState().wordVisuals[activeFocusWordId]?.status === "ready") return;
     void ensureWordVisual(activeFocusWordId);
   }, [activeFocusWordId, cloudOnline, ensureWordVisual, view]);
+
+  useEffect(() => {
+    if ((view !== "note" && !freeformOpen) || !activeFocusWordId || !cloudOnline) return;
+    if (attemptedGraphIdsRef.current.has(activeFocusWordId)) return;
+    attemptedGraphIdsRef.current.add(activeFocusWordId);
+
+    let cancelled = false;
+    void apiClient
+      .fetchWordGraph(activeFocusWordId)
+      .then((graph) => {
+        if (cancelled) return;
+        setWordGraphs((prev) => ({ ...prev, [activeFocusWordId]: graph }));
+        const peers = [...(graph.hydratedWords ?? []), ...(graph.dkScenePeers ?? [])];
+        if (peers.length > 0) {
+          setExtraWords((prev) => {
+            const next = { ...prev };
+            for (const w of peers) next[w.id] = w;
+            return next;
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal offline fallback
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFocusWordId, cloudOnline, freeformOpen, view]);
+
+  const activeWordGraph = activeFocusWord ? wordGraphs[activeFocusWord.id] ?? null : null;
 
   const constellationNodes = useMemo(() => {
     if (!activeFocusWord) return [];
@@ -489,9 +522,10 @@ export function LexiconPage() {
       candidatePool: mergedWords,
       backlinks: backlinkIndex[activeFocusWord.id] ?? [],
       progressMap,
+      graphData: activeWordGraph,
       maxNodes: 6
     });
-  }, [activeFocusWord, backlinkIndex, mergedWords, progressMap]);
+  }, [activeFocusWord, activeWordGraph, backlinkIndex, mergedWords, progressMap]);
 
   const ring2Satellites = useMemo(() => {
     if (!activeFocusWord) return [];
@@ -834,6 +868,27 @@ export function LexiconPage() {
                   词根与记忆线索
                 </div>
                 <p className="mt-1">{word.etymologyHint}</p>
+              </div>
+            )}
+
+            {((activeWordGraph?.collocations?.length ?? 0) > 0 || word.collocations.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12px] font-medium text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.46)]">
+                  高频搭配
+                </span>
+                {(activeWordGraph?.collocations?.length
+                  ? activeWordGraph.collocations
+                  : word.collocations
+                )
+                  .slice(0, 3)
+                  .map((col) => (
+                    <span
+                      key={col}
+                      className="font-editorial rounded-full bg-[rgba(118,118,128,0.09)] px-2.5 py-1 text-[12.5px] text-black dark:bg-[rgba(118,118,128,0.22)] dark:text-white"
+                    >
+                      {col}
+                    </span>
+                  ))}
               </div>
             )}
 

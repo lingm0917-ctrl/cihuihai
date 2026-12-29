@@ -82,10 +82,16 @@ export function WordConstellationGraph({
         {positioned.map(({ node, x, y }) => {
           const strokeCls =
             node.kind === "synonym"
-              ? "text-[#007AFF]/30 dark:text-[#0A84FF]/38"
-              : node.kind === "episode"
-                ? "text-[#5856D6]/35 dark:text-[#5E5CE6]/42"
-                : "text-black/15 dark:text-white/15";
+              ? "text-[#007AFF]/32 dark:text-[#0A84FF]/40"
+              : node.kind === "antonym"
+                ? "text-[#FF9500]/40 dark:text-[#FF9F0A]/45"
+                : node.kind === "word_family"
+                  ? "text-[#00A6B8]/38 dark:text-[#32ADE6]/42"
+                  : node.kind === "dk_scene"
+                    ? "text-[#34C759]/38 dark:text-[#30D158]/42"
+                    : node.kind === "episode"
+                      ? "text-[#5856D6]/38 dark:text-[#7D7AFF]/42"
+                      : "text-black/15 dark:text-white/15";
           return (
             <line
               key={node.id}
@@ -94,8 +100,10 @@ export function WordConstellationGraph({
               x2={x}
               y2={y}
               stroke="currentColor"
-              strokeWidth={node.kind === "chapter_peer" ? "0.4" : "0.5"}
-              strokeDasharray={node.kind === "episode" ? "1.5 1.2" : undefined}
+              strokeWidth={node.kind === "chapter_peer" ? "0.4" : "0.52"}
+              strokeDasharray={
+                node.kind === "episode" || node.kind === "antonym" ? "1.5 1.2" : undefined
+              }
               className={strokeCls}
             />
           );
@@ -153,13 +161,19 @@ export function WordConstellationGraph({
       {/* Radial Frosted Neighbor Capsules */}
       <AnimatePresence mode="popLayout">
         {positioned.map(({ node, x, y }, idx) => {
-          const isSyn = node.kind === "synonym";
           const isEp = node.kind === "episode";
-          const dotColor = isEp
-            ? "bg-[#5856D6] dark:bg-[#5E5CE6]"
-            : isSyn
+          const dotColor =
+            node.kind === "synonym"
               ? "bg-[#007AFF] dark:bg-[#0A84FF]"
-              : "bg-[rgba(60,60,67,0.35)] dark:bg-[rgba(235,235,245,0.35)]";
+              : node.kind === "antonym"
+                ? "bg-[#FF9500] dark:bg-[#FF9F0A]"
+                : node.kind === "word_family"
+                  ? "bg-[#00A6B8] dark:bg-[#32ADE6]"
+                  : node.kind === "dk_scene"
+                    ? "bg-[#34C759] dark:bg-[#30D158]"
+                    : isEp
+                      ? "bg-[#5856D6] dark:bg-[#7D7AFF]"
+                      : "bg-[rgba(60,60,67,0.35)] dark:bg-[rgba(235,235,245,0.35)]";
 
           return (
             <div
@@ -226,18 +240,22 @@ export function WordConstellationGraph({
       </div>
 
       {/* Subtle Bottom Legend */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex items-center justify-center gap-4 text-[11.5px] text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.45)]">
-        <span className="inline-flex items-center gap-1.5">
+      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex items-center justify-center gap-3 text-[11px] text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.45)]">
+        <span className="inline-flex items-center gap-1">
           <span className="h-[6px] w-[6px] rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" />
-          同义替换
+          同义
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-[6px] w-[6px] rounded-full bg-[#5856D6] dark:bg-[#5E5CE6]" />
-          剧场出处
+        <span className="inline-flex items-center gap-1">
+          <span className="h-[6px] w-[6px] rounded-full bg-[#FF9500] dark:bg-[#FF9F0A]" />
+          反义
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-[6px] w-[6px] rounded-full bg-[rgba(60,60,67,0.35)] dark:bg-[rgba(235,235,245,0.35)]" />
-          同海域
+        <span className="inline-flex items-center gap-1">
+          <span className="h-[6px] w-[6px] rounded-full bg-[#00A6B8] dark:bg-[#32ADE6]" />
+          词族
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-[6px] w-[6px] rounded-full bg-[#34C759] dark:bg-[#30D158]" />
+          同实景
         </span>
       </div>
     </div>

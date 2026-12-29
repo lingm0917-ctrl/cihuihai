@@ -189,4 +189,55 @@ describe("knowledgeGraph", () => {
     expect(nodes.some((n) => n.kind === "synonym")).toBe(true);
     expect(nodes.some((n) => n.kind === "episode")).toBe(true);
   });
+
+  it("enforces strict POS gate so adjectives never connect to unrelated nouns", () => {
+    const abnormal = {
+      id: "w_abnormal",
+      lemma: "abnormal",
+      phoneticUK: "/æbˈnɔːməl/",
+      pos: "adj." as const,
+      coreMeaningZh: "不正常的，反常的",
+      englishCue: "Not normal or typical",
+      ieltsSynonyms: [],
+      collocations: [],
+      bandLevel: 6.5 as const,
+      chapterId: "ch01_nature_geography"
+    };
+    const pool = [
+      abnormal,
+      ...BUILTIN_VOCAB.filter((w) => w.chapterId === "ch01_nature_geography")
+    ];
+
+    // Without graphData: fallback peers MUST strictly match adj., never nouns like glacier/altitude
+    const fallbackNodes = buildLocalConstellation({
+      center: abnormal,
+      candidatePool: pool,
+      backlinks: [],
+      progressMap: {},
+      maxNodes: 6
+    });
+    expect(fallbackNodes.every((n) => !n.word || n.word.pos === "adj.")).toBe(true);
+
+    // With graphData: synonyms, antonyms, and wordFamily populate cleanly
+    const richNodes = buildLocalConstellation({
+      center: abnormal,
+      candidatePool: pool,
+      backlinks: [],
+      progressMap: {},
+      graphData: {
+        wordId: "w_abnormal",
+        synonyms: ["unusual", "atypical", "irregular"],
+        antonyms: ["normal", "typical"],
+        wordFamily: ["abnormality"],
+        collocations: ["abnormal weather"],
+        dkSceneTitle: null,
+        dkScenePeers: [],
+        hydratedWords: []
+      },
+      maxNodes: 6
+    });
+    expect(richNodes.filter((n) => n.kind === "synonym")).toHaveLength(3);
+    expect(richNodes.filter((n) => n.kind === "antonym")).toHaveLength(2);
+    expect(richNodes.filter((n) => n.kind === "word_family")).toHaveLength(1);
+  });
 });

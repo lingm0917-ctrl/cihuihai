@@ -22,6 +22,13 @@ async def _ensure_schema_columns(conn) -> None:
             text("ALTER TABLE chapters ADD COLUMN book_source VARCHAR(24) NOT NULL DEFAULT 'ielts_22'")
         )
 
+    vw_res = await conn.execute(text("PRAGMA table_info(vocab_words)"))
+    vw_cols = {row[1] for row in vw_res.fetchall()}
+    if vw_cols and "relations_json" not in vw_cols:
+        await conn.execute(
+            text("ALTER TABLE vocab_words ADD COLUMN relations_json JSON NOT NULL DEFAULT '{}'")
+        )
+
     res = await conn.execute(text("PRAGMA table_info(word_visual_assets)"))
     cols = {row[1] for row in res.fetchall()}
     if not cols:

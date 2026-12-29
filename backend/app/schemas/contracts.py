@@ -109,10 +109,23 @@ class VocabWordOut(BaseModel):
     englishCue: str
     etymologyHint: str | None = None
     ieltsSynonyms: list[str]
+    antonyms: list[str] = Field(default_factory=list)
+    wordFamily: list[str] = Field(default_factory=list)
     collocations: list[str]
     bandLevel: float
     chapterId: str
     isCustom: bool = False
+
+
+class WordGraphResponse(BaseModel):
+    wordId: str
+    synonyms: list[str] = Field(default_factory=list)
+    antonyms: list[str] = Field(default_factory=list)
+    wordFamily: list[str] = Field(default_factory=list)
+    collocations: list[str] = Field(default_factory=list)
+    dkSceneTitle: str | None = None
+    dkScenePeers: list[VocabWordOut] = Field(default_factory=list)
+    hydratedWords: list[VocabWordOut] = Field(default_factory=list)
 
 
 class CatalogBootstrapResponse(BaseModel):

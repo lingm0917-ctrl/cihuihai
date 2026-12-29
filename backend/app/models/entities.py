@@ -126,6 +126,7 @@ class VocabWord(Base):
     etymology_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
     ielts_synonyms_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     collocations_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    relations_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     band_level: Mapped[float] = mapped_column(Float, default=6.5, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False

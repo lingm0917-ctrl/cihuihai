@@ -40,6 +40,8 @@ export interface VocabWord {
   etymologyHint?: string;
   /** High-frequency IELTS paraphrase / synonym bank */
   ieltsSynonyms: string[];
+  antonyms?: string[];
+  wordFamily?: string[];
   collocations: string[];
   bandLevel: 5.5 | 6.0 | 6.5 | 7.0 | 7.5;
   chapterId: string;

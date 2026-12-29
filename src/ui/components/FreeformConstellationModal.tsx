@@ -528,8 +528,14 @@ export function FreeformConstellationModal({
                   node.kind === "episode"
                     ? "text-[#5856D6]/38 dark:text-[#7D7AFF]/42"
                     : node.kind === "synonym"
-                      ? "text-[#007AFF]/34 dark:text-[#0A84FF]/40"
-                      : "text-black/18 dark:text-white/18";
+                      ? "text-[#007AFF]/36 dark:text-[#0A84FF]/42"
+                      : node.kind === "antonym"
+                        ? "text-[#FF9500]/42 dark:text-[#FF9F0A]/46"
+                        : node.kind === "word_family"
+                          ? "text-[#00A6B8]/40 dark:text-[#32ADE6]/44"
+                          : node.kind === "dk_scene"
+                            ? "text-[#34C759]/40 dark:text-[#30D158]/44"
+                            : "text-black/18 dark:text-white/18";
                 return (
                   <line
                     key={node.id}
@@ -539,7 +545,9 @@ export function FreeformConstellationModal({
                     y2={y}
                     stroke="currentColor"
                     strokeWidth="1.4"
-                    strokeDasharray={node.kind === "episode" ? "5 4" : undefined}
+                    strokeDasharray={
+                      node.kind === "episode" || node.kind === "antonym" ? "5 4" : undefined
+                    }
                     className={cls}
                   />
                 );
@@ -643,13 +651,19 @@ export function FreeformConstellationModal({
               const isSelected = selected?.kind === "node" && selected.node?.id === node.id;
               const dotCls = isEp
                 ? "bg-[#5856D6] dark:bg-[#7D7AFF]"
-                : node.weak
-                  ? "bg-[#FF3B30] dark:bg-[#FF453A]"
-                  : node.mastered
-                    ? "bg-[#34C759] dark:bg-[#30D158]"
-                    : node.kind === "synonym"
-                      ? "bg-[#007AFF] dark:bg-[#0A84FF]"
-                      : "bg-[rgba(60,60,67,0.35)] dark:bg-[rgba(235,235,245,0.35)]";
+                : node.kind === "antonym"
+                  ? "bg-[#FF9500] dark:bg-[#FF9F0A]"
+                  : node.kind === "word_family"
+                    ? "bg-[#00A6B8] dark:bg-[#32ADE6]"
+                    : node.kind === "dk_scene"
+                      ? "bg-[#34C759] dark:bg-[#30D158]"
+                      : node.weak
+                        ? "bg-[#FF3B30] dark:bg-[#FF453A]"
+                        : node.mastered
+                          ? "bg-[#34C759] dark:bg-[#30D158]"
+                          : node.kind === "synonym"
+                            ? "bg-[#007AFF] dark:bg-[#0A84FF]"
+                            : "bg-[rgba(60,60,67,0.35)] dark:bg-[rgba(235,235,245,0.35)]";
               const phonetic =
                 w && (accent === "en-US" && w.phoneticUS ? w.phoneticUS : w.phoneticUK);
               const clue = w?.etymologyHint || w?.englishCue;
@@ -856,7 +870,13 @@ export function FreeformConstellationModal({
                           className={`rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                             sheetNode?.kind === "episode"
                               ? "bg-[#5856D6]/12 text-[#5856D6] dark:bg-[#5E5CE6]/22 dark:text-[#7D7AFF]"
-                              : "bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
+                              : sheetNode?.kind === "antonym"
+                                ? "bg-[#FF9500]/14 text-[#C96A00] dark:bg-[#FF9F0A]/22 dark:text-[#FFB340]"
+                                : sheetNode?.kind === "word_family"
+                                  ? "bg-[#00A6B8]/12 text-[#007D8C] dark:bg-[#32ADE6]/22 dark:text-[#64D2FF]"
+                                  : sheetNode?.kind === "dk_scene"
+                                    ? "bg-[#34C759]/14 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#63E686]"
+                                    : "bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
                           }`}
                         >
                           {selected?.kind === "center"
