@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, Clapperboard, Shuffle, Volume2 } from "lucide-react";
+import { ChevronLeft, Clapperboard, Maximize2, Shuffle, Volume2 } from "lucide-react";
 import type { ConstellationNode } from "../../engine/knowledgeGraph";
 import type { VocabWord } from "../../domain/vocab";
 
@@ -13,6 +13,7 @@ interface WordConstellationGraphProps {
   onStepBack: () => void;
   onShuffle: () => void;
   onSpeakCenter: () => void;
+  onExpand?: () => void;
 }
 
 /**
@@ -29,7 +30,8 @@ export function WordConstellationGraph({
   onSelectNode,
   onStepBack,
   onShuffle,
-  onSpeakCenter
+  onSpeakCenter,
+  onExpand
 }: WordConstellationGraphProps) {
   const visibleNodes = useMemo(() => nodes.slice(0, 6), [nodes]);
 
@@ -126,14 +128,26 @@ export function WordConstellationGraph({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onShuffle}
-          className="lg-chrome inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
-        >
-          <Shuffle className="h-3 w-3" />
-          换一词
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onShuffle}
+            aria-label="随机换一词"
+            className="lg-chrome flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
+          >
+            <Shuffle className="h-3.5 w-3.5" />
+          </button>
+          {onExpand && (
+            <button
+              type="button"
+              onClick={onExpand}
+              className="lg-chrome inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
+            >
+              <Maximize2 className="h-3 w-3" />
+              展开画布
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Radial Frosted Neighbor Capsules */}

@@ -15,6 +15,7 @@ export interface ConstellationNode {
   id: string;
   label: string;
   sublabel?: string;
+  relationLabel: string;
   kind: "synonym" | "chapter_peer" | "episode";
   /** Linked VocabWord if already loaded locally */
   word?: VocabWord;
@@ -22,6 +23,14 @@ export interface ConstellationNode {
   episodeId?: string;
   /** Mastery status if linked to a vocab word */
   mastered?: boolean;
+  /** True when user marked hard or currently in learning/due state */
+  weak?: boolean;
+}
+
+export interface Ring2Satellite {
+  id: string;
+  label: string;
+  parentIndex: number;
 }
 
 const TOKEN_RE = /\{\{v:([a-zA-Z0-9_-]+)(?:\|([^}]+))?\}\}/g;
@@ -135,13 +144,16 @@ export function buildLocalConstellation(params: {
     if (!syn || usedLemmas.has(low)) continue;
     usedLemmas.add(low);
     const linked = wordByLemma.get(low);
+    const prog = linked ? progressMap[linked.id] : undefined;
     nodes.push({
       id: `syn:${low}`,
       label: linked?.lemma ?? syn,
       sublabel: linked ? shortMeaning(linked.coreMeaningZh) : "同义替换",
+      relationLabel: "同义替换",
       kind: "synonym",
       word: linked,
-      mastered: linked ? progressMap[linked.id]?.status === "mastered" : false
+      mastered: prog?.status === "mastered",
+      weak: Boolean(prog && (prog.manualOverride === "hard" || prog.status === "learning"))
     });
     if (nodes.length >= 4) break;
   }
@@ -154,6 +166,7 @@ export function buildLocalConstellation(params: {
       id: `ep:${bl.episodeId}`,
       label: cleanTitle.length > 9 ? `${cleanTitle.slice(0, 8)}…` : cleanTitle,
       sublabel: bl.source === "builtin" ? "官方剧场" : "AI 剧场",
+      relationLabel: "剧场出处",
       kind: "episode",
       episodeId: bl.episodeId
     });
@@ -174,17 +187,76 @@ export function buildLocalConstellation(params: {
     const low = peer.lemma.toLowerCase();
     if (usedLemmas.has(low)) continue;
     usedLemmas.add(low);
+    const prog = progressMap[peer.id];
     nodes.push({
       id: `peer:${peer.id}`,
       label: peer.lemma,
       sublabel: shortMeaning(peer.coreMeaningZh),
+      relationLabel: "同海域",
       kind: "chapter_peer",
       word: peer,
-      mastered: progressMap[peer.id]?.status === "mastered"
+      mastered: prog?.status === "mastered",
+      weak: Boolean(prog && (prog.manualOverride === "hard" || prog.status === "learning"))
     });
   }
 
   return nodes;
+}
+
+/**
+ * Derive up to 6 lightweight 2-hop ghost satellite labels for the Overview (< 0.85x)
+ * Semantic Zoom tier: pulls synonyms from 1-hop neighbors first, then extra chapter peers.
+ */
+export function buildRing2Satellites(params: {
+  center: VocabWord;
+  nodes: ConstellationNode[];
+  candidatePool: VocabWord[];
+  maxSatellites?: number;
+}): Ring2Satellite[] {
+  const { center, nodes, candidatePool, maxSatellites = 6 } = params;
+  if (nodes.length === 0) return [];
+
+  const used = new Set<string>([
+    center.lemma.toLowerCase(),
+    ...nodes.map((n) => n.label.toLowerCase())
+  ]);
+  const satellites: Ring2Satellite[] = [];
+
+  // 1. Pull real 2-hop synonyms from linked 1-hop neighbor words
+  nodes.forEach((node, idx) => {
+    if (satellites.length >= maxSatellites || !node.word) return;
+    for (const raw of node.word.ieltsSynonyms ?? []) {
+      if (satellites.length >= maxSatellites) break;
+      const syn = raw.trim();
+      const low = syn.toLowerCase();
+      if (!syn || used.has(low)) continue;
+      used.add(low);
+      satellites.push({ id: `r2:${idx}:${low}`, label: syn, parentIndex: idx });
+      break;
+    }
+  });
+
+  // 2. Fill remaining slots with extra same-chapter vocabulary for balanced overview topology
+  if (satellites.length < maxSatellites) {
+    const extras = candidatePool.filter(
+      (w) => w.chapterId === center.chapterId && !used.has(w.lemma.toLowerCase())
+    );
+    let idx = 0;
+    for (const w of extras) {
+      if (satellites.length >= maxSatellites) break;
+      const low = w.lemma.toLowerCase();
+      if (used.has(low)) continue;
+      used.add(low);
+      satellites.push({
+        id: `r2:peer:${w.id}`,
+        label: w.lemma,
+        parentIndex: idx % nodes.length
+      });
+      idx += 1;
+    }
+  }
+
+  return satellites;
 }
 
 function shortMeaning(zh: string): string {

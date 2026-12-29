@@ -32,11 +32,13 @@ import { speechSynthesizer, useAudioState } from "../../adapters/webSpeechTts";
 import type { MasteryStatus, VocabWord } from "../../domain/vocab";
 import {
   buildLocalConstellation,
+  buildRing2Satellites,
   buildWordBacklinkIndex,
   type ConstellationNode
 } from "../../engine/knowledgeGraph";
 import { useAppStore } from "../../store/appStore";
 import { useSessionStore } from "../../store/sessionStore";
+import { FreeformConstellationModal } from "../components/FreeformConstellationModal";
 import { WordConstellationGraph } from "../components/WordConstellationGraph";
 import { WordVisualFrame } from "../components/WordVisualFrame";
 import { GlassSegmentedControl } from "../glass/LiquidGlass";
@@ -135,7 +137,8 @@ export function LexiconPage() {
   const [extraWords, setExtraWords] = useState<Record<string, VocabWord>>({});
   const attemptedHydrateIdsRef = useRef<Set<string>>(new Set());
 
-  // Word Knowledge Note & 1-Hop Constellation state
+  // Word Knowledge Note & 1-Hop / Full-Screen Freeform Constellation state
+  const [freeformOpen, setFreeformOpen] = useState(false);
   const [focusWord, setFocusWord] = useState<VocabWord | null>(null);
   const [focusTrail, setFocusTrail] = useState<VocabWord[]>([]);
   const [loadingNodeLabel, setLoadingNodeLabel] = useState<string | null>(null);
@@ -461,6 +464,25 @@ export function LexiconPage() {
     });
   }, [activeFocusWord, backlinkIndex, mergedWords, progressMap]);
 
+  const ring2Satellites = useMemo(() => {
+    if (!activeFocusWord) return [];
+    return buildRing2Satellites({
+      center: activeFocusWord,
+      nodes: constellationNodes,
+      candidatePool: mergedWords,
+      maxSatellites: 6
+    });
+  }, [activeFocusWord, constellationNodes, mergedWords]);
+
+  const openFreeformFor = (word?: VocabWord | null) => {
+    const target = word ?? activeFocusWord;
+    if (!target) return;
+    setExtraWords((prev) => (prev[target.id] ? prev : { ...prev, [target.id]: target }));
+    setFocusWord(target);
+    setTransientSynonym(null);
+    setFreeformOpen(true);
+  };
+
   // Navigation helpers
   const openTopic = (chapterId: string) => {
     setSelectedChapterId(chapterId);
@@ -583,7 +605,7 @@ export function LexiconPage() {
         res.created ? `已收录「${res.word.lemma}」至个人词海` : `已定位「${res.word.lemma}」`
       );
       setTransientSynonym(null);
-      if (view === "note") {
+      if (view === "note" || freeformOpen) {
         hopToWord(res.word);
       } else {
         openNote(res.word, "vault");
@@ -599,6 +621,53 @@ export function LexiconPage() {
     isDk
       ? `DK ${String(order > 100 ? order - 100 : idx + 1).padStart(2, "0")}`
       : `Ch.${String(order).padStart(2, "0")}`;
+
+  const activeTopicTitle = useMemo(() => {
+    if (!activeFocusWord) return undefined;
+    return allChapters.find((c) => c.id === activeFocusWord.chapterId)?.titleZh;
+  }, [activeFocusWord, allChapters]);
+
+  const freeformModalEl = activeFocusWord ? (
+    <FreeformConstellationModal
+      open={freeformOpen}
+      center={activeFocusWord}
+      nodes={constellationNodes}
+      ring2={ring2Satellites}
+      trail={focusTrail}
+      topicTitle={activeTopicTitle}
+      progressMap={progressMap}
+      accent={preferences.accent}
+      speechRate={preferences.speechRate}
+      voiceGender={preferences.voiceGender}
+      loadingNodeLabel={loadingNodeLabel}
+      transientSynonym={transientSynonym}
+      addingWord={addingWord}
+      onClose={() => setFreeformOpen(false)}
+      onOpenWordNote={(w) => {
+        setFreeformOpen(false);
+        openNote(w, view === "topic" ? "topic" : "vault");
+      }}
+      onHopToNode={handleSelectConstellationNode}
+      onLaunchEpisode={(episodeId) => {
+        const ep = episodeMap[episodeId];
+        if (ep) {
+          setFreeformOpen(false);
+          launchEpisode(ep);
+        }
+      }}
+      onStepBack={() => {
+        const prev = focusTrail[focusTrail.length - 1];
+        if (!prev) return;
+        setFocusTrail((t) => t.slice(0, -1));
+        setFocusWord(prev);
+        setTransientSynonym(null);
+      }}
+      onShuffle={handleShuffleFocus}
+      onMarkWord={(wordId, override) => void manualMarkWord(wordId, override)}
+      onIngestSynonym={(lemma) => void handleLookupAndAdd(lemma)}
+      onClearTransient={() => setTransientSynonym(null)}
+    />
+  ) : null;
 
   // =========================================================================
   // SCREEN 3: WORD KNOWLEDGE NOTE + 1-HOP DYNAMIC CONSTELLATION
@@ -814,7 +883,7 @@ export function LexiconPage() {
           </div>
         )}
 
-        {/* Embedded 1-Hop Dynamic Constellation Graph */}
+        {/* Embedded 1-Hop Dynamic Constellation Preview + Expand to Full-Screen Freeform */}
         <WordConstellationGraph
           center={word}
           nodes={constellationNodes}
@@ -838,7 +907,9 @@ export function LexiconPage() {
               `const:${word.id}`
             )
           }
+          onExpand={() => setFreeformOpen(true)}
         />
+        {freeformModalEl}
       </div>
     );
   }
@@ -975,7 +1046,7 @@ export function LexiconPage() {
                 topicGroups.learning[0] ??
                 topicGroups.mastered[0] ??
                 topicGroups.unexplored[0];
-              if (seed) openNote(seed, "topic");
+              if (seed) openFreeformFor(seed);
             }}
             className="lg-chrome inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
           >
@@ -1280,6 +1351,7 @@ export function LexiconPage() {
             )}
           </AnimatePresence>
         </section>
+        {freeformModalEl}
       </div>
     );
   }
@@ -1328,9 +1400,7 @@ export function LexiconPage() {
 
             <button
               type="button"
-              onClick={() => {
-                if (activeFocusWord) openNote(activeFocusWord, "vault");
-              }}
+              onClick={() => openFreeformFor(activeFocusWord)}
               className="lg-chrome inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
             >
               <Orbit className="h-4 w-4 stroke-[2]" />
@@ -1719,6 +1789,7 @@ export function LexiconPage() {
           </section>
         </>
       )}
+      {freeformModalEl}
     </div>
   );
 }
