@@ -1,14 +1,17 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  BookOpen,
+  CheckCircle2,
   ChevronDown,
   Clock,
   Cloud,
   Flame,
-  Image as ImageIcon,
   Play,
+  Plus,
+  Sparkles,
   Trash2,
-  Wand2
+  Wand2,
+  Waves
 } from "lucide-react";
 import type { EpisodeScript } from "../../domain/story";
 import type { StoryGenre } from "../../domain/vocab";
@@ -23,13 +26,10 @@ function cleanEpisodeSubtitle(subtitle: string): string {
   return cleaned || subtitle.trim();
 }
 
-/** Split "中文主标题 · English Title" into clean primary + secondary lines */
-function splitTitle(title: string): { main: string; en?: string } {
+/** Extract crisp main Chinese title for compact episode sub-cards */
+function primaryEpisodeTitle(title: string): string {
   const parts = title.split(/\s*·\s*/);
-  if (parts.length >= 2) {
-    return { main: parts[0].trim(), en: parts.slice(1).join(" · ").trim() };
-  }
-  return { main: title.trim() };
+  return parts[0]?.trim() || title.trim();
 }
 
 export function MapPage() {
@@ -37,7 +37,6 @@ export function MapPage() {
     activeBook,
     stats,
     progressMap,
-    savedEpisodes,
     cloudOnline,
     cloudUser,
     preferences,
@@ -53,7 +52,7 @@ export function MapPage() {
   } = useAppStore();
   const launchEpisode = useSessionStore((s) => s.launchEpisode);
 
-  const [showAll22, setShowAll22] = useState(false);
+  const [expandedChapterId, setExpandedChapterId] = useState<string | null>(null);
   const [genTarget, setGenTarget] = useState<{
     id: string;
     order: number;
@@ -78,33 +77,65 @@ export function MapPage() {
   );
   const hasDkShelf = dkChapters.length > 0;
   const effectiveBook = hasDkShelf ? activeBook : "ielts_22";
+  const currentChapters = effectiveBook === "dk_10000" ? dkChapters : ieltsChapters;
 
-  const dkTotalWords = useMemo(
-    () => dkChapters.reduce((sum, c) => sum + c.wordCount, 0),
-    [dkChapters]
-  );
+  // Group ALL episodes (builtin first, then AI episodes) cleanly under their parent chapterId
+  const episodesByChapter = useMemo(() => {
+    const grouped: Record<string, EpisodeScript[]> = {};
+    for (const ep of allEpisodes) {
+      const list = grouped[ep.chapterId] ?? [];
+      list.push(ep);
+      grouped[ep.chapterId] = list;
+    }
+    for (const list of Object.values(grouped)) {
+      list.sort((a, b) => {
+        if (a.source !== b.source) return a.source === "builtin" ? -1 : 1;
+        return a.id.localeCompare(b.id);
+      });
+    }
+    return grouped;
+  }, [allEpisodes]);
+
+  // Unified chapter list: chapters with episodes float to top cleanly, preserving chapter order inside each group
+  const orderedChapters = useMemo(() => {
+    const withEps = currentChapters.filter((c) => (episodesByChapter[c.id]?.length ?? 0) > 0);
+    const withoutEps = currentChapters.filter((c) => (episodesByChapter[c.id]?.length ?? 0) === 0);
+    return [...withEps, ...withoutEps];
+  }, [currentChapters, episodesByChapter]);
+
+  // Pick the most relevant episode for the slim 1-row "继续阅读" shortcut bar
+  const continueEntry = useMemo(() => {
+    const shelfChapterIds = new Set(currentChapters.map((c) => c.id));
+    const shelfEpisodes = allEpisodes.filter((ep) => shelfChapterIds.has(ep.chapterId));
+    if (!shelfEpisodes.length) return null;
+
+    // Prefer an uncompleted AI episode, then an uncompleted builtin episode, then the latest episode
+    const uncompletedAi = shelfEpisodes.find(
+      (ep) => ep.source === "ai" && !stats.completedEpisodeIds.includes(ep.id)
+    );
+    const uncompletedBuiltin = shelfEpisodes.find(
+      (ep) => ep.source === "builtin" && !stats.completedEpisodeIds.includes(ep.id)
+    );
+    const ep = uncompletedAi ?? uncompletedBuiltin ?? shelfEpisodes[0];
+    const ch = currentChapters.find((c) => c.id === ep.chapterId);
+    return ch ? { episode: ep, chapter: ch } : null;
+  }, [allEpisodes, currentChapters, stats.completedEpisodeIds]);
+
+  // Default expand the active chapter (the one in continueEntry or the first ordered chapter)
+  useEffect(() => {
+    const belongs =
+      expandedChapterId && currentChapters.some((c) => c.id === expandedChapterId);
+    if (!belongs) {
+      setExpandedChapterId(continueEntry?.chapter.id ?? orderedChapters[0]?.id ?? null);
+    }
+  }, [currentChapters, continueEntry?.chapter.id, expandedChapterId, orderedChapters]);
 
   const level = Math.floor(stats.xp / 250) + 1;
-  const dailyPct = Math.min(100, Math.round((stats.dailyWordsReviewed / stats.dailyGoalWords) * 100));
+  const dailyPct = Math.min(
+    100,
+    Math.round((stats.dailyWordsReviewed / stats.dailyGoalWords) * 100)
+  );
   const dailyReached = stats.dailyWordsReviewed >= stats.dailyGoalWords;
-
-  const playableChapters = useMemo(
-    () => ieltsChapters.filter((c) => allEpisodes.some((ep) => ep.chapterId === c.id)),
-    [ieltsChapters, allEpisodes]
-  );
-  const aiOnlyChapters = useMemo(
-    () => ieltsChapters.filter((c) => !allEpisodes.some((ep) => ep.chapterId === c.id)),
-    [ieltsChapters, allEpisodes]
-  );
-
-  const ieltsSavedEpisodes = useMemo(
-    () => savedEpisodes.filter((ep) => !ep.chapterId.startsWith("dk")),
-    [savedEpisodes]
-  );
-  const dkSavedEpisodes = useMemo(
-    () => savedEpisodes.filter((ep) => ep.chapterId.startsWith("dk")),
-    [savedEpisodes]
-  );
 
   const getChapterStats = (chapterId: string, remoteWordCount: number) => {
     const chWords = allWords.filter((w) => w.chapterId === chapterId);
@@ -119,10 +150,6 @@ export function MapPage() {
     const isMastered = total > 0 && mastered === total;
     return { total, learned, mastered, remaining, percent, isMastered };
   };
-
-  const findPrimaryEpisode = (chapterId: string): EpisodeScript | undefined =>
-    allEpisodes.find((ep) => ep.chapterId === chapterId && ep.source === "builtin") ??
-    allEpisodes.find((ep) => ep.chapterId === chapterId);
 
   const openQuickGenerate = (ch: (typeof allChapters)[number]) => {
     if (cloudOnline && !cloudUser && !preferences.llm.apiKey.trim()) {
@@ -141,13 +168,19 @@ export function MapPage() {
     });
   };
 
-  const featuredChapter = playableChapters[0];
-  const restPlayableChapters = playableChapters.slice(1);
-  const featuredEpisode = featuredChapter ? findPrimaryEpisode(featuredChapter.id) : undefined;
-  const featuredStats = featuredChapter
-    ? getChapterStats(featuredChapter.id, featuredChapter.wordCount)
-    : null;
-  const featuredTitle = featuredEpisode ? splitTitle(featuredEpisode.title) : null;
+  const formatChapterCode = (order: number, idxFallback: number) =>
+    effectiveBook === "dk_10000"
+      ? `DK ${String(order > 100 ? order - 100 : idxFallback + 1).padStart(2, "0")}`
+      : `Ch.${String(order).padStart(2, "0")}`;
+
+  const totalShelfEpisodes = useMemo(
+    () =>
+      currentChapters.reduce(
+        (sum, c) => sum + (episodesByChapter[c.id]?.length ?? 0),
+        0
+      ),
+    [currentChapters, episodesByChapter]
+  );
 
   return (
     <div className="px-4 pb-32 pt-6">
@@ -211,7 +244,10 @@ export function MapPage() {
             layoutId="map-bookshelf-switch"
             size="md"
             value={effectiveBook}
-            onChange={setActiveBook}
+            onChange={(book) => {
+              setActiveBook(book);
+              setExpandedChapterId(null);
+            }}
             options={[
               { value: "ielts_22", label: `雅思真经 · ${ieltsChapters.length}章` },
               { value: "dk_10000", label: `DK 图解 · ${dkChapters.length}主题` }
@@ -220,364 +256,262 @@ export function MapPage() {
         </div>
       )}
 
-      {/* ==================== BOOKSHELF A: IELTS 22 CHAPTERS ==================== */}
-      {effectiveBook === "ielts_22" && (
-        <>
-          {featuredChapter && featuredEpisode && featuredStats && featuredTitle && (
-            <section className="lg-paper mt-4 rounded-[28px] p-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.06em] text-[#007AFF] dark:text-[#64B5FF]">
-                  CH.{String(featuredChapter.order).padStart(2, "0")} · {featuredChapter.titleZh}
-                </span>
-                <span className="rounded-full bg-black/[0.045] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#AEAEB2]">
-                  剩 {featuredStats.remaining} 词
-                </span>
-              </div>
+      {/* 4. Lightweight 1-Row "Continue Reading" Quick Strip */}
+      {continueEntry ? (
+        <section className="lg-paper mt-4 flex items-center justify-between gap-3 rounded-[22px] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
+              <span>继续阅读</span>
+              <span className="text-black/20 dark:text-white/20">·</span>
+              <span className="truncate font-medium text-[#6E6E73] dark:text-[#98989D]">
+                {formatChapterCode(continueEntry.chapter.order, 0)} {continueEntry.chapter.titleZh}
+              </span>
+            </div>
+            <div className="font-editorial mt-0.5 truncate text-[16px] font-bold text-[#1D1D1F] dark:text-white">
+              {primaryEpisodeTitle(continueEntry.episode.title)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => launchEpisode(continueEntry.episode)}
+            className="lg-btn-primary inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
+          >
+            <Play className="h-3 w-3 fill-white" />
+            继续
+          </button>
+        </section>
+      ) : (
+        <section className="lg-paper mt-4 flex items-center justify-between gap-3 rounded-[22px] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
+              DK 实景图解剧场 · 14 主题
+            </div>
+            <div className="mt-0.5 truncate text-xs text-[#6E6E73] dark:text-[#98989D]">
+              任选下方生活场景展开，即可按图刷词或一键 AI 编排生活剧
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => openLexiconForChapter("dk_10000", "all")}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#007AFF]/[0.1] px-3 text-xs font-semibold text-[#0066CC] transition active:scale-95 dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
+          >
+            <Waves className="h-3.5 w-3.5" />
+            进词海
+          </button>
+        </section>
+      )}
 
-              <h2 className="font-editorial mt-3 text-[24px] font-bold leading-tight tracking-tight text-[#1D1D1F] dark:text-white">
-                {featuredTitle.main}
-              </h2>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
-                {featuredTitle.en ? `${featuredTitle.en} · ` : ""}
-                {cleanEpisodeSubtitle(featuredEpisode.subtitle)}
-              </p>
+      {/* 5. Unified Chapter Modules (Season -> Episodes Nested Architecture) */}
+      <section className="mt-5">
+        <div className="mb-2.5 flex items-center justify-between px-0.5">
+          <h2 className="text-[12.5px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
+            {effectiveBook === "dk_10000"
+              ? `生活场景章节 (${currentChapters.length})`
+              : `真经主题章节 (${currentChapters.length})`}
+          </h2>
+          <span className="text-[11px] text-[#86868B] dark:text-[#8E8E93]">
+            {totalShelfEpisodes > 0 ? `已收录 ${totalShelfEpisodes} 幕剧集 · 点章节展开` : "点章节展开开演"}
+          </span>
+        </div>
 
-              <div className="mt-5 flex items-center gap-2.5">
+        <div className="space-y-2.5">
+          {orderedChapters.map((chapter, idx) => {
+            const chapterEps = episodesByChapter[chapter.id] ?? [];
+            const cStats = getChapterStats(chapter.id, chapter.wordCount);
+            const isOpen = expandedChapterId === chapter.id;
+            const code = formatChapterCode(chapter.order, idx);
+            const aiCount = chapterEps.filter((e) => e.source === "ai").length;
+
+            return (
+              <div
+                key={chapter.id}
+                className={`lg-paper overflow-hidden rounded-[24px] transition-shadow ${
+                  isOpen ? "ring-1 ring-[#007AFF]/20 dark:ring-[#0A84FF]/28" : ""
+                }`}
+              >
+                {/* Chapter Big-Module Header */}
                 <button
                   type="button"
-                  onClick={() => launchEpisode(featuredEpisode)}
-                  className="lg-btn-primary flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full text-[13.5px] font-semibold"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpandedChapterId(isOpen ? null : chapter.id)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.03]"
                 >
-                  <Play className="h-3.5 w-3.5 fill-white" />
-                  {featuredStats.learned > 0 ? "继续阅读" : "开始阅读"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openQuickGenerate(featuredChapter)}
-                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-black/[0.055] px-4 text-[13px] font-semibold text-[#1D1D1F] transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.1] dark:text-white"
-                >
-                  <Wand2 className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#64B5FF]" />
-                  AI 续写
-                </button>
-              </div>
-            </section>
-          )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
+                        {code}
+                      </span>
+                      <span className="truncate text-[16px] font-semibold text-[#1D1D1F] dark:text-white">
+                        {chapter.titleZh}
+                      </span>
+                      {chapterEps.length > 0 ? (
+                        <span className="rounded-full bg-[#007AFF]/[0.09] px-2 py-0.5 text-[10px] font-semibold text-[#0066CC] dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]">
+                          {chapterEps.length} 幕{aiCount > 0 ? ` · 含 ${aiCount} 定制` : ""}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[10px] font-medium text-[#86868B] dark:bg-white/[0.08] dark:text-[#98989D]">
+                          待开幕
+                        </span>
+                      )}
+                    </div>
 
-          {ieltsSavedEpisodes.length > 0 && (
-            <section className="mt-7">
-              <div className="mb-3 flex items-center justify-between px-0.5">
-                <h2 className="text-[13px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
-                  我的 AI 定制剧目 ({ieltsSavedEpisodes.length})
-                </h2>
-              </div>
-              <div className="space-y-2.5">
-                {ieltsSavedEpisodes.map((ep) => (
-                  <div
-                    key={ep.id}
-                    className="lg-paper flex items-center justify-between gap-3 rounded-[22px] p-4"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[15px] font-semibold text-[#1D1D1F] dark:text-white">
-                        {ep.title}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-[#6E6E73] dark:text-[#98989D]">
-                        {cleanEpisodeSubtitle(ep.subtitle)} · {ep.targetWordIds.length} 核心词
-                      </div>
+                    <div className="mt-1 flex items-center gap-2 text-[11.5px] text-[#6E6E73] dark:text-[#98989D]">
+                      <span className="truncate">{chapter.titleEn}</span>
+                      <span className="text-black/15 dark:text-white/15">·</span>
+                      <span className="shrink-0 font-mono text-[11px]">
+                        {cStats.learned > 0
+                          ? `已学 ${cStats.learned}/${cStats.total}`
+                          : `共 ${cStats.total} 词`}
+                      </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void deleteAiEpisode(ep.id)}
-                        aria-label="删除剧本"
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-[#86868B] transition hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => launchEpisode(ep)}
-                        className="lg-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold"
-                      >
-                        <Play className="h-3 w-3 fill-white" />
-                        阅读
-                      </button>
-                    </div>
+
+                    {cStats.learned > 0 && (
+                      <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.1]">
+                        <div
+                          className={`h-full rounded-full ${
+                            cStats.isMastered ? "bg-[#34C759]" : "bg-[#007AFF] dark:bg-[#0A84FF]"
+                          }`}
+                          style={{ width: `${Math.max(5, cStats.percent)}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            </section>
-          )}
 
-          {restPlayableChapters.length > 0 && (
-            <section className="mt-7">
-              <div className="mb-3 flex items-center justify-between px-0.5">
-                <h2 className="text-[13px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
-                  更多已就绪章节 ({restPlayableChapters.length})
-                </h2>
-                <span className="text-[11px] text-[#86868B] dark:text-[#8E8E93]">每幕约 3 分钟</span>
-              </div>
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/[0.04] text-[#86868B] transition-transform duration-200 dark:bg-white/[0.08] dark:text-[#98989D] ${
+                      isOpen ? "rotate-180 text-[#007AFF] dark:text-[#64B5FF]" : ""
+                    }`}
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </span>
+                </button>
 
-              <div className="space-y-2.5">
-                {restPlayableChapters.map((chapter) => {
-                  const cStats = getChapterStats(chapter.id, chapter.wordCount);
-                  const ep = findPrimaryEpisode(chapter.id);
-                  const completed = ep ? stats.completedEpisodeIds.includes(ep.id) : false;
+                {/* Nested Episodes Sub-Modules Drawer */}
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden border-t border-black/[0.055] bg-[#F8F9FB]/85 dark:border-white/[0.07] dark:bg-white/[0.025]"
+                    >
+                      <div className="space-y-2 p-3">
+                        {chapterEps.length > 0 ? (
+                          chapterEps.map((ep, epIdx) => {
+                            const completed = stats.completedEpisodeIds.includes(ep.id);
+                            const isAi = ep.source === "ai";
+                            return (
+                              <div
+                                key={ep.id}
+                                className="flex items-center justify-between gap-2.5 rounded-[16px] border border-black/[0.055] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-white/[0.07] dark:bg-[#242426]"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                                        isAi
+                                          ? "bg-[#AF52DE]/12 text-[#8944AB] dark:bg-[#BF5AF2]/22 dark:text-[#DA8FFF]"
+                                          : "bg-[#007AFF]/10 text-[#0066CC] dark:bg-[#0A84FF]/20 dark:text-[#64B5FF]"
+                                      }`}
+                                    >
+                                      {isAi && <Sparkles className="h-2.5 w-2.5" />}
+                                      EP.{String(epIdx + 1).padStart(2, "0")}
+                                      {isAi ? " AI" : " 首播"}
+                                    </span>
+                                    <span className="truncate text-[14px] font-semibold text-[#1D1D1F] dark:text-white">
+                                      {primaryEpisodeTitle(ep.title)}
+                                    </span>
+                                    {completed && (
+                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34C759]" />
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                                    <span className="truncate">
+                                      {cleanEpisodeSubtitle(ep.subtitle)}
+                                    </span>
+                                    <span className="text-black/15 dark:text-white/15">·</span>
+                                    <span className="shrink-0">{ep.targetWordIds.length} 词</span>
+                                    <span className="inline-flex shrink-0 items-center gap-0.5">
+                                      <Clock className="h-2.5 w-2.5" />
+                                      {ep.estimatedMinutes ?? 3}m
+                                    </span>
+                                  </div>
+                                </div>
 
-                  return (
-                    <div key={chapter.id} className="lg-paper rounded-[22px] p-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-                              Ch.{String(chapter.order).padStart(2, "0")}
-                            </span>
-                            <span className="truncate text-[15px] font-semibold text-[#1D1D1F] dark:text-white">
-                              {chapter.titleZh}
-                            </span>
-                            {completed && (
-                              <span className="shrink-0 rounded-full bg-[#34C759]/14 px-2 py-0.5 text-[10px] font-semibold text-[#1B8A3A] dark:text-[#63E686]">
-                                已通关
-                              </span>
-                            )}
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {isAi && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void deleteAiEpisode(ep.id)}
+                                      aria-label="删除剧本"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#86868B] transition hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => launchEpisode(ep)}
+                                    className="lg-btn-primary inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold"
+                                  >
+                                    <Play className="h-2.5 w-2.5 fill-white" />
+                                    阅读
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="rounded-[16px] border border-dashed border-black/[0.1] bg-white/70 px-3.5 py-3 text-xs text-[#6E6E73] dark:border-white/[0.12] dark:bg-white/[0.03] dark:text-[#98989D]">
+                            本章尚未生成剧目，点击下方按钮自动抽取 6 个未学词编排 3 分钟话剧。
                           </div>
-                          <div className="mt-1 flex items-center gap-2 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                            <span>剩 {cStats.remaining} 词</span>
-                            <span className="text-black/15 dark:text-white/15">·</span>
-                            <span className="inline-flex items-center gap-0.5">
-                              <Clock className="h-3 w-3" />
-                              {ep?.estimatedMinutes ?? 3}m
-                            </span>
-                          </div>
-                        </div>
+                        )}
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        {/* Chapter Footer Action Row: Generate Next Episode + Jump to Chapter Vocab Ocean */}
+                        <div className="flex items-center gap-2 pt-0.5">
                           <button
                             type="button"
                             onClick={() => openQuickGenerate(chapter)}
-                            title="AI 续写本章新幕"
-                            className="inline-flex h-8 items-center gap-1 rounded-full bg-black/[0.05] px-3 text-xs font-medium text-[#3A3A3C] transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.09] dark:text-[#E5E5EA]"
+                            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#007AFF]/[0.1] text-xs font-semibold text-[#0066CC] transition hover:bg-[#007AFF]/[0.16] active:scale-[0.985] dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
                           >
-                            <Wand2 className="h-3 w-3 text-[#007AFF] dark:text-[#64B5FF]" />
-                            续写
+                            {chapterEps.length > 0 ? (
+                              <>
+                                <Plus className="h-3.5 w-3.5" />
+                                AI 续写本章下一集
+                              </>
+                            ) : (
+                              <>
+                                <Wand2 className="h-3.5 w-3.5" />
+                                AI 编排本章首幕
+                              </>
+                            )}
                           </button>
                           <button
                             type="button"
-                            onClick={() => ep && launchEpisode(ep)}
-                            className="lg-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold"
+                            onClick={() => openLexiconForChapter(effectiveBook, chapter.id)}
+                            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-black/[0.05] px-3.5 text-xs font-medium text-[#3A3A3C] transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.09] dark:text-[#E5E5EA]"
                           >
-                            <Play className="h-3 w-3 fill-white" />
-                            开演
+                            <Waves className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#64B5FF]" />
+                            词海
                           </button>
                         </div>
                       </div>
-
-                      {cStats.learned > 0 && (
-                        <div className="mt-3 flex items-center gap-2.5">
-                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.1]">
-                            <div
-                              className={`h-full rounded-full ${
-                                cStats.isMastered ? "bg-[#34C759]" : "bg-[#007AFF] dark:bg-[#0A84FF]"
-                              }`}
-                              style={{ width: `${Math.max(6, cStats.percent)}%` }}
-                            />
-                          </div>
-                          <span className="shrink-0 font-mono text-[10.5px] text-[#86868B] dark:text-[#8E8E93]">
-                            {cStats.learned}/{cStats.total}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            </section>
-          )}
-
-          <section className="mt-7">
-            <button
-              type="button"
-              onClick={() => setShowAll22((v) => !v)}
-              className="lg-paper flex w-full items-center justify-between rounded-[20px] px-4 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-white"
-            >
-              <span>其余 {aiOnlyChapters.length} 个真经主题章 · 一键 AI 开新幕</span>
-              <ChevronDown
-                className={`h-4 w-4 text-[#86868B] transition-transform ${
-                  showAll22 ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {showAll22 && (
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
-                {aiOnlyChapters.map((ch) => {
-                  const cStats = getChapterStats(ch.id, ch.wordCount);
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => openQuickGenerate(ch)}
-                      className="lg-paper rounded-[22px] p-4 text-left transition hover:border-[#007AFF]/35 active:scale-[0.985]"
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-mono font-semibold text-[#86868B] dark:text-[#8E8E93]">
-                          Ch.{String(ch.order).padStart(2, "0")}
-                        </span>
-                        <span className="font-mono text-[10.5px] text-[#86868B] dark:text-[#8E8E93]">
-                          {cStats.remaining} 词
-                        </span>
-                      </div>
-                      <div className="mt-2 text-[15px] font-semibold text-[#1D1D1F] dark:text-white">
-                        {ch.titleZh}
-                      </div>
-                      <div className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-                        <Wand2 className="h-3 w-3" />
-                        AI 开新幕
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </>
-      )}
-
-      {/* ==================== BOOKSHELF B: DK 10,000 ILLUSTRATED ==================== */}
-      {effectiveBook === "dk_10000" && (
-        <>
-          <section className="lg-paper mt-4 rounded-[28px] p-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-[#007AFF] dark:text-[#64B5FF]">
-                <BookOpen className="h-3.5 w-3.5" />
-                DK 英语 10000 词 · 实景图解
-              </span>
-              <span className="rounded-full bg-black/[0.045] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#AEAEB2]">
-                {dkTotalWords.toLocaleString()} 词
-              </span>
-            </div>
-
-            <h2 className="font-editorial mt-3 text-[22px] font-bold leading-tight tracking-tight text-[#1D1D1F] dark:text-white">
-              14 大生活实景图解词库
-            </h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
-              已自动去重雅思真经与基础 A1 词 · 每词配原书插画，读剧点词时自动出图联想
-            </p>
-
-            <div className="mt-5">
-              <button
-                type="button"
-                onClick={() => openLexiconForChapter("dk_10000", "all")}
-                className="lg-btn-primary flex h-11 w-full items-center justify-center gap-1.5 rounded-full text-[13.5px] font-semibold"
-              >
-                <ImageIcon className="h-4 w-4" />
-                打开 DK 实景图鉴自由搜词
-              </button>
-            </div>
-          </section>
-
-          {dkSavedEpisodes.length > 0 && (
-            <section className="mt-7">
-              <div className="mb-3 flex items-center justify-between px-0.5">
-                <h2 className="text-[13px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
-                  我的 DK 场景剧目 ({dkSavedEpisodes.length})
-                </h2>
-              </div>
-              <div className="space-y-2.5">
-                {dkSavedEpisodes.map((ep) => (
-                  <div
-                    key={ep.id}
-                    className="lg-paper flex items-center justify-between gap-3 rounded-[22px] p-4"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[15px] font-semibold text-[#1D1D1F] dark:text-white">
-                        {ep.title}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-[#6E6E73] dark:text-[#98989D]">
-                        {cleanEpisodeSubtitle(ep.subtitle)} · {ep.targetWordIds.length} 实景词
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void deleteAiEpisode(ep.id)}
-                        aria-label="删除剧本"
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-[#86868B] transition hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => launchEpisode(ep)}
-                        className="lg-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-xs font-semibold"
-                      >
-                        <Play className="h-3 w-3 fill-white" />
-                        阅读
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <section className="mt-7">
-            <div className="mb-3 flex items-center justify-between px-0.5">
-              <h2 className="text-[13px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
-                按生活场景探索 ({dkChapters.length})
-              </h2>
-              <span className="text-[11px] text-[#86868B] dark:text-[#8E8E93]">看图刷词 · AI 开剧</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              {dkChapters.map((ch, idx) => (
-                <div key={ch.id} className="lg-paper flex flex-col justify-between rounded-[22px] p-4">
-                  <div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-mono font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-                        DK {String(idx + 1).padStart(2, "0")}
-                      </span>
-                      <span className="font-mono text-[10.5px] text-[#86868B] dark:text-[#8E8E93]">
-                        {ch.wordCount} 词
-                      </span>
-                    </div>
-                    <div className="mt-2 text-[15px] font-semibold leading-snug text-[#1D1D1F] dark:text-white">
-                      {ch.titleZh}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-[#86868B] dark:text-[#8E8E93]">
-                      {ch.titleEn}
-                    </div>
-                  </div>
-
-                  <div className="mt-3.5 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openLexiconForChapter("dk_10000", ch.id)}
-                      className="flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-black/[0.05] text-[11.5px] font-medium text-[#1D1D1F] transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.1] dark:text-[#F5F5F7]"
-                    >
-                      <ImageIcon className="h-3 w-3" />
-                      看图
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openQuickGenerate(ch)}
-                      className="flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-[#007AFF]/[0.1] text-[11.5px] font-semibold text-[#0066CC] transition hover:bg-[#007AFF]/[0.18] active:scale-95 dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
-                    >
-                      <Wand2 className="h-3 w-3" />
-                      AI 剧
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        </>
-      )}
+            );
+          })}
+        </div>
+      </section>
 
       {/* Concentric Liquid Glass Quick-Generate Sheet */}
       <QuickGenerateSheet
         chapter={genTarget}
         onGenerate={async (params) => {
           const script = await generateNextEpisode(params);
+          setExpandedChapterId(params.chapterId);
           launchEpisode(script);
         }}
         onClose={() => setGenTarget(null)}

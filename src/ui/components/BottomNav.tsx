@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { BookMarked, Compass, Settings, Zap } from "lucide-react";
+import { Compass, Settings, Waves, Zap } from "lucide-react";
 import type { AppTab } from "../../store/appStore";
 
 interface BottomNavProps {
@@ -10,7 +10,7 @@ interface BottomNavProps {
 
 const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Compass }> = [
   { id: "map", label: "剧场", icon: Compass },
-  { id: "lexicon", label: "图鉴", icon: BookMarked },
+  { id: "lexicon", label: "词海", icon: Waves },
   { id: "boss", label: "复盘", icon: Zap },
   { id: "settings", label: "设置", icon: Settings }
 ];

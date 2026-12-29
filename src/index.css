@@ -256,3 +256,51 @@ input[type="range"].lg-slider::-webkit-slider-thumb:active {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ============================================================================
+ * Vocab Ocean Subtle GPU Tidal Wave & Constellation Motion
+ * Uses pure translate3d compositing for silky 60fps mobile rendering.
+ * ============================================================================ */
+@keyframes ocean-wave-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes ocean-wave-drift-rev {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ocean-sonar-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.14;
+  }
+}
+
+.ocean-wave-front {
+  animation: ocean-wave-drift 13s linear infinite;
+  will-change: transform;
+}
+
+.ocean-wave-back {
+  animation: ocean-wave-drift-rev 19s linear infinite;
+  will-change: transform;
+}
+
+.ocean-sonar {
+  animation: ocean-sonar-pulse 3.6s ease-in-out infinite;
+}

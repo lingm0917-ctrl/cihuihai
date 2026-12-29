@@ -7,6 +7,7 @@ import {
   lookupQuickGlossSync
 } from "../../adapters/quickGlossLookup";
 import { extractWordIds, parseVocabMarkup, stripVocabMarkup } from "../markupParser";
+import { buildLocalConstellation, buildWordBacklinkIndex } from "../knowledgeGraph";
 import { validateEpisodeScript } from "../scriptValidator";
 import {
   applyManualOverride,
@@ -164,5 +165,28 @@ describe("quickGlossLookup", () => {
     const glacier = lookupQuickGlossSync("glaciers", BUILTIN_VOCAB);
     expect(glacier?.source).toBe("ielts_bank");
     expect(glacier?.lemma).toBe("glacier");
+  });
+});
+
+describe("knowledgeGraph", () => {
+  it("builds episode backlinks with real dialogue snippets and 1-hop constellation nodes", () => {
+    const backlinks = buildWordBacklinkIndex(BUILTIN_EPISODES, BUILTIN_VOCAB_MAP);
+    const depLinks = backlinks["w_deplete"] ?? [];
+    expect(depLinks.length).toBeGreaterThanOrEqual(1);
+    expect(depLinks[0].episodeId).toBe("ep_ch01_polar_survival");
+    expect(depLinks[0].snippetEn.toLowerCase()).toContain("depleting");
+
+    const center = BUILTIN_VOCAB_MAP["w_deplete"];
+    const nodes = buildLocalConstellation({
+      center,
+      candidatePool: BUILTIN_VOCAB,
+      backlinks: depLinks,
+      progressMap: {},
+      maxNodes: 8
+    });
+    expect(nodes.length).toBeGreaterThanOrEqual(4);
+    expect(nodes.length).toBeLessThanOrEqual(8);
+    expect(nodes.some((n) => n.kind === "synonym")).toBe(true);
+    expect(nodes.some((n) => n.kind === "episode")).toBe(true);
   });
 });
