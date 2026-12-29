@@ -627,7 +627,7 @@ export function LexiconPage() {
                       >
                         {bl.snippetEn && (
                           <p className="font-editorial text-[12.5px] leading-relaxed text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            “{bl.snippetEn}”
+                            “{bl.snippetEn.replace(/^["“]+|["”]+$/g, "")}”
                           </p>
                         )}
                         {bl.snippetZh && (

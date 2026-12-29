@@ -30,16 +30,18 @@ export function WordConstellationGraph({
   onShuffle,
   onSpeakCenter
 }: WordConstellationGraphProps) {
-  // Compute balanced elliptical coordinates around center (50%, 54%) to avoid clipping on 390px
+  // Compute balanced elliptical coordinates around center (50%, 51%) with generous margin for top controls & bottom legend
   const positioned = useMemo(() => {
     const count = Math.max(1, nodes.length);
     return nodes.map((node, i) => {
-      // Start near top-right (-68 deg) so nodes frame the center cleanly without colliding with top bar
-      const angle = -Math.PI / 2 + (i / count) * Math.PI * 2 + (count % 2 === 0 ? Math.PI / count : 0);
-      const rx = 36;
-      const ry = 35;
+      const angle =
+        -Math.PI / 2 +
+        (i / count) * Math.PI * 2 +
+        (count % 2 === 0 ? Math.PI / count : 0);
+      const rx = 35;
+      const ry = 31;
       const x = 50 + Math.cos(angle) * rx;
-      const y = 55 + Math.sin(angle) * ry;
+      const y = 51 + Math.sin(angle) * ry;
       return { node, x, y };
     });
   }, [nodes]);
@@ -48,7 +50,7 @@ export function WordConstellationGraph({
     center.coreMeaningZh.split(/[；;，,。]/)[0]?.trim().slice(0, 10) || center.coreMeaningZh;
 
   return (
-    <div className="relative h-[318px] w-full overflow-hidden rounded-[26px] border border-[#007AFF]/[0.14] bg-gradient-to-b from-[#F9FBFF] via-white to-[#EEF5FF] shadow-[0_8px_28px_rgba(0,122,255,0.06)] dark:border-white/[0.1] dark:from-[#161B26] dark:via-[#191E2A] dark:to-[#121824]">
+    <div className="relative h-[328px] w-full overflow-hidden rounded-[26px] border border-[#007AFF]/[0.14] bg-gradient-to-b from-[#F9FBFF] via-white to-[#EEF5FF] shadow-[0_8px_28px_rgba(0,122,255,0.06)] dark:border-white/[0.1] dark:from-[#161B26] dark:via-[#191E2A] dark:to-[#121824]">
       {/* Subtle Concentric Sonar Rings */}
       <svg
         aria-hidden="true"
@@ -58,8 +60,8 @@ export function WordConstellationGraph({
       >
         <circle
           cx="50"
-          cy="55"
-          r="21"
+          cy="51"
+          r="20"
           fill="none"
           stroke="currentColor"
           strokeWidth="0.35"
@@ -68,8 +70,8 @@ export function WordConstellationGraph({
         />
         <circle
           cx="50"
-          cy="55"
-          r="37"
+          cy="51"
+          r="34"
           fill="none"
           stroke="currentColor"
           strokeWidth="0.35"
@@ -89,7 +91,7 @@ export function WordConstellationGraph({
             <line
               key={node.id}
               x1="50"
-              y1="55"
+              y1="51"
               x2={x}
               y2={y}
               stroke="currentColor"
@@ -135,7 +137,7 @@ export function WordConstellationGraph({
         </button>
       </div>
 
-      {/* Radial 1-Hop Neighbor Pills */}
+      {/* Radial 1-Hop Neighbor Pills (static outer centering wrapper prevents Framer Motion transform override) */}
       <AnimatePresence mode="popLayout">
         {positioned.map(({ node, x, y }, idx) => {
           const isSyn = node.kind === "synonym";
@@ -147,72 +149,72 @@ export function WordConstellationGraph({
               : "border-black/[0.08] bg-white/92 text-[#1D1D1F] hover:border-[#007AFF]/35 dark:border-white/[0.12] dark:bg-[#242426]/92 dark:text-[#F5F5F7]";
 
           return (
-            <motion.button
+            <div
               key={`${center.id}:${node.id}`}
-              type="button"
-              initial={{ opacity: 0, scale: 0.7 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.7 }}
-              transition={{
-                type: "spring",
-                stiffness: 380,
-                damping: 26,
-                delay: idx * 0.025
-              }}
-              onClick={() => onSelectNode(node)}
-              style={{
-                left: `${x}%`,
-                top: `${y}%`,
-                transform: "translate(-50%, -50%)"
-              }}
-              className={`absolute z-10 flex max-w-[108px] flex-col items-center rounded-2xl border px-2.5 py-1 text-center shadow-[0_3px_10px_rgba(0,0,0,0.05)] backdrop-blur-md transition active:scale-92 ${pillStyle}`}
+              style={{ left: `${x}%`, top: `${y}%` }}
+              className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
             >
-              <span className="flex max-w-full items-center gap-1 truncate text-[11.5px] font-semibold leading-tight">
-                {isEp && <Clapperboard className="h-2.5 w-2.5 shrink-0" />}
-                <span className="truncate">{node.label}</span>
-              </span>
-              {node.sublabel && (
-                <span className="mt-0.5 max-w-full truncate text-[9px] opacity-75">
-                  {node.sublabel}
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, scale: 0.72 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.72 }}
+                transition={{
+                  type: "spring",
+                  stiffness: 380,
+                  damping: 26,
+                  delay: idx * 0.025
+                }}
+                onClick={() => onSelectNode(node)}
+                className={`flex max-w-[100px] flex-col items-center rounded-2xl border px-2.5 py-1 text-center shadow-[0_3px_10px_rgba(0,0,0,0.05)] backdrop-blur-md transition active:scale-92 ${pillStyle}`}
+              >
+                <span className="flex max-w-full items-center gap-1 truncate text-[11px] font-semibold leading-tight">
+                  {isEp && <Clapperboard className="h-2.5 w-2.5 shrink-0" />}
+                  <span className="truncate">{node.label}</span>
                 </span>
-              )}
-            </motion.button>
+                {node.sublabel && (
+                  <span className="mt-0.5 max-w-full truncate text-[9px] opacity-75">
+                    {node.sublabel}
+                  </span>
+                )}
+              </motion.button>
+            </div>
           );
         })}
       </AnimatePresence>
 
-      {/* Center Focus Anchor Node */}
-      <motion.div
-        key={center.id}
-        initial={{ scale: 0.86, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: "spring", stiffness: 420, damping: 28 }}
-        style={{
-          left: "50%",
-          top: "55%",
-          transform: "translate(-50%, -50%)"
-        }}
-        className="absolute z-20 flex flex-col items-center"
+      {/* Center Focus Anchor Node (static outer centering wrapper) */}
+      <div
+        style={{ left: "50%", top: "51%" }}
+        className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
       >
-        <span
-          aria-hidden="true"
-          className="ocean-sonar pointer-events-none absolute -inset-2.5 rounded-full bg-[#007AFF]/18 dark:bg-[#0A84FF]/24"
-        />
-        <button
-          type="button"
-          onClick={onSpeakCenter}
-          aria-label={`朗读中心词 ${center.lemma}`}
-          className="relative flex max-w-[144px] flex-col items-center rounded-[22px] border border-white/90 bg-[#007AFF] px-4 py-2 text-white shadow-[0_10px_28px_rgba(0,122,255,0.34),inset_0_1px_0_rgba(255,255,255,0.35)] transition active:scale-95 dark:border-white/20 dark:bg-[#0A84FF]"
+        <motion.div
+          key={center.id}
+          initial={{ scale: 0.86, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 420, damping: 28 }}
+          className="relative flex flex-col items-center"
         >
-          <span className="flex max-w-full items-center gap-1 font-editorial text-[15px] font-bold leading-tight">
-            <span className="truncate">{center.lemma}</span>
-            <Volume2 className="h-3 w-3 shrink-0 opacity-90" />
-          </span>
-          <span className="mt-0.5 max-w-full truncate text-[10px] text-white/85">
-            {shortCenterZh}
-          </span>
-        </button>
-      </motion.div>
+          <span
+            aria-hidden="true"
+            className="ocean-sonar pointer-events-none absolute -inset-2.5 rounded-full bg-[#007AFF]/18 dark:bg-[#0A84FF]/24"
+          />
+          <button
+            type="button"
+            onClick={onSpeakCenter}
+            aria-label={`朗读中心词 ${center.lemma}`}
+            className="relative flex max-w-[138px] flex-col items-center rounded-[22px] border border-white/90 bg-[#007AFF] px-4 py-2 text-white shadow-[0_10px_28px_rgba(0,122,255,0.34),inset_0_1px_0_rgba(255,255,255,0.35)] transition active:scale-95 dark:border-white/20 dark:bg-[#0A84FF]"
+          >
+            <span className="flex max-w-full items-center gap-1 font-editorial text-[15px] font-bold leading-tight">
+              <span className="truncate">{center.lemma}</span>
+              <Volume2 className="h-3 w-3 shrink-0 opacity-90" />
+            </span>
+            <span className="mt-0.5 max-w-full truncate text-[10px] text-white/85">
+              {shortCenterZh}
+            </span>
+          </button>
+        </motion.div>
+      </div>
 
       {/* Subtle Bottom Legend */}
       <div className="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex items-center justify-center gap-3 text-[9.5px] text-[#86868B] dark:text-[#8E8E93]">
