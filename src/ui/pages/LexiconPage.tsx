@@ -1,17 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BookOpenCheck,
+  Briefcase,
+  Building2,
   Check,
   ChevronDown,
-  Clapperboard,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Cpu,
   Flame,
-  Image as ImageIcon,
+  Globe2,
+  GraduationCap,
+  HeartPulse,
+  Leaf,
   Loader2,
+  Mountain,
   Orbit,
+  Palette,
+  PawPrint,
   Play,
   Plus,
+  Scale,
   Search,
+  Sparkles,
   Volume2
 } from "lucide-react";
 import { apiClient } from "../../adapters/apiClient";
@@ -25,37 +37,52 @@ import {
 } from "../../engine/knowledgeGraph";
 import { useAppStore } from "../../store/appStore";
 import { useSessionStore } from "../../store/sessionStore";
-import {
-  VocabOceanHeader,
-  type OceanDepthFilter,
-  type OceanViewMode
-} from "../components/VocabOceanHeader";
 import { WordConstellationGraph } from "../components/WordConstellationGraph";
 import { WordVisualFrame } from "../components/WordVisualFrame";
-import { GlassIconDroplet, GlassSegmentedControl } from "../glass/LiquidGlass";
+import { GlassSegmentedControl } from "../glass/LiquidGlass";
 
-const PAGE_SIZE = 50;
-
-const STATUS_BADGE: Record<MasteryStatus, { label: string; cls: string }> = {
-  new: {
-    label: "未探索",
-    cls: "bg-black/[0.05] text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#98989D]"
-  },
-  learning: {
-    label: "浅海待捞",
-    cls: "bg-[#FF3B30]/12 text-[#D70015] dark:bg-[#FF453A]/20 dark:text-[#FF6961]"
-  },
-  review: {
-    label: "洋流在学",
-    cls: "bg-[#007AFF]/10 text-[#0066CC] dark:bg-[#0A84FF]/20 dark:text-[#64B5FF]"
-  },
-  mastered: {
-    label: "深海珍珠",
-    cls: "bg-[#34C759]/14 text-[#1B8A3A] dark:bg-[#30D158]/20 dark:text-[#63E686]"
-  }
-};
+type VaultView = "vault" | "topic" | "note" | "collection";
+type CollectionFilter = "all" | "weak" | "mastered";
 
 const ENGLISH_QUERY_RE = /^[A-Za-z][A-Za-z\s'-]{1,48}$/;
+const UNEXPLORED_STEP = 40;
+
+const TOPIC_ICONS = [
+  Mountain,
+  Leaf,
+  PawPrint,
+  Orbit,
+  GraduationCap,
+  Cpu,
+  Palette,
+  Globe2,
+  Building2,
+  HeartPulse,
+  Scale,
+  Briefcase,
+  Compass,
+  Sparkles
+];
+
+const TOPIC_TINTS = [
+  "bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]",
+  "bg-[#34C759]/14 text-[#28A745] dark:bg-[#30D158]/18 dark:text-[#30D158]",
+  "bg-[#5856D6]/12 text-[#5856D6] dark:bg-[#5E5CE6]/22 dark:text-[#7D7AFF]",
+  "bg-[#FF9500]/12 text-[#D97706] dark:bg-[#FF9F0A]/18 dark:text-[#FFB340]"
+];
+
+function shortMeaning(zh: string, maxLen = 10): string {
+  const cleaned = zh
+    .replace(/^(?:n|v|vt|vi|adj|adv|prep|conj)\.\s*/i, "")
+    .split(/[；;，,。/]/)[0]
+    ?.trim();
+  if (!cleaned) return zh.slice(0, maxLen);
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+function primaryEpisodeTitle(title: string): string {
+  return title.split(/\s*·\s*/)[0]?.trim() || title.trim();
+}
 
 export function LexiconPage() {
   const {
@@ -72,46 +99,55 @@ export function LexiconPage() {
     getAllWordMap,
     getAllEpisodes,
     setActiveBook,
+    setActiveTab,
     clearLexiconChapterJump,
+    loadChapterWords,
     ensureWordVisual,
     lookupAndAddWordToDb,
     setAuthModalOpen,
     manualMarkWord
   } = useAppStore();
   const launchEpisode = useSessionStore((s) => s.launchEpisode);
+  const audioState = useAudioState();
 
-  const [viewMode, setViewMode] = useState<OceanViewMode>("catalog");
+  // 3-Screen Apple HIG Knowledge Vault Navigation
+  const [view, setView] = useState<VaultView>("vault");
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const [noteOrigin, setNoteOrigin] = useState<"vault" | "topic" | "collection">("vault");
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>("all");
+
+  // Collapsible iOS Search State (hidden by default to keep vault calm)
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [filter, setFilter] = useState<OceanDepthFilter>("all");
-  const [chapterFilter, setChapterFilter] = useState<string>("all");
-  const [openVisualIds, setOpenVisualIds] = useState<Record<string, boolean>>({});
-  const [openBacklinkIds, setOpenBacklinkIds] = useState<Record<string, boolean>>({});
+  const [searchResults, setSearchResults] = useState<VocabWord[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [addingWord, setAddingWord] = useState(false);
   const [addMsg, setAddMsg] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Constellation roaming state
+  // Topic Document unexplored drawer
+  const [unexploredOpen, setUnexploredOpen] = useState(false);
+  const [unexploredLimit, setUnexploredLimit] = useState(UNEXPLORED_STEP);
+  const [chapterLoading, setChapterLoading] = useState(false);
+
+  // Hydrated words fetched by IDs (for learned words across chapters + synonym hops)
+  const [extraWords, setExtraWords] = useState<Record<string, VocabWord>>({});
+
+  // Word Knowledge Note & 1-Hop Constellation state
   const [focusWord, setFocusWord] = useState<VocabWord | null>(null);
   const [focusTrail, setFocusTrail] = useState<VocabWord[]>([]);
   const [loadingNodeLabel, setLoadingNodeLabel] = useState<string | null>(null);
-  const [transientSynonymMsg, setTransientSynonymMsg] = useState<{
+  const [transientSynonym, setTransientSynonym] = useState<{
     lemma: string;
     zh?: string;
     en?: string;
   } | null>(null);
 
-  // Server-side paginated search state
-  const [remoteWords, setRemoteWords] = useState<VocabWord[]>([]);
-  const [remoteLoading, setRemoteLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [offset, setOffset] = useState(0);
-
   const allChapters = getChapters();
-  const allLocalWords = getAllWords();
-  const wordMap = getAllWordMap();
+  const storeWords = getAllWords();
+  const storeWordMap = getAllWordMap();
   const allEpisodes = getAllEpisodes();
-  const audioState = useAudioState();
   const now = Date.now();
 
   const episodeMap = useMemo(
@@ -119,10 +155,27 @@ export function LexiconPage() {
     [allEpisodes]
   );
 
-  // Reverse knowledge-base index: wordId -> episodes & real dialogue snippets
+  // Unified word registry (store words + hydrated learned/hopped words)
+  const mergedWords = useMemo(() => {
+    const map = new Map<string, VocabWord>();
+    for (const w of storeWords) map.set(w.id, w);
+    for (const w of Object.values(extraWords)) {
+      if (!map.has(w.id)) map.set(w.id, w);
+    }
+    return Array.from(map.values());
+  }, [extraWords, storeWords]);
+
+  const mergedWordMap = useMemo(() => {
+    const map: Record<string, VocabWord> = { ...storeWordMap };
+    for (const w of Object.values(extraWords)) {
+      if (!map[w.id]) map[w.id] = w;
+    }
+    return map;
+  }, [extraWords, storeWordMap]);
+
   const backlinkIndex = useMemo(
-    () => buildWordBacklinkIndex(allEpisodes, wordMap),
-    [allEpisodes, wordMap]
+    () => buildWordBacklinkIndex(allEpisodes, mergedWordMap),
+    [allEpisodes, mergedWordMap]
   );
 
   const ieltsChapters = useMemo(
@@ -138,230 +191,299 @@ export function LexiconPage() {
   const bookChapters = effectiveBook === "dk_10000" ? dkChapters : ieltsChapters;
   const bookChapterIds = useMemo(() => new Set(bookChapters.map((c) => c.id)), [bookChapters]);
 
-  // Honor jump target from MapPage ("词海" button on any chapter)
+  // Hydrate any learned/reviewed words from cloud progress that aren't in local store yet
   useEffect(() => {
-    if (!lexiconChapterJump) return;
-    setChapterFilter(lexiconChapterJump);
-    setFilter("all");
-    setQuery("");
-    setViewMode("catalog");
-    clearLexiconChapterJump();
-  }, [lexiconChapterJump, clearLexiconChapterJump]);
+    if (!cloudOnline) return;
+    const missingIds = Object.values(progressMap)
+      .filter((p) => p.status !== "new" && !mergedWordMap[p.wordId])
+      .map((p) => p.wordId)
+      .slice(0, 80);
+    if (missingIds.length === 0) return;
 
-  // Reset chapter filter cleanly when switching bookshelf if selected chapter doesn't belong
-  useEffect(() => {
-    if (chapterFilter !== "all" && !bookChapterIds.has(chapterFilter)) {
-      setChapterFilter("all");
-    }
-  }, [bookChapterIds, chapterFilter]);
-
-  // Debounce search query
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
-    return () => window.clearTimeout(t);
-  }, [query]);
-
-  // Fetch paginated words from backend whenever book / chapter / debounced query changes
-  useEffect(() => {
-    if (!cloudOnline) {
-      setRemoteWords([]);
-      setHasMore(false);
-      return;
-    }
     let cancelled = false;
-    setRemoteLoading(true);
-    setOffset(0);
-
     void apiClient
-      .searchWords({
-        book: effectiveBook,
-        chapterId: chapterFilter !== "all" ? chapterFilter : undefined,
-        q: debouncedQuery || undefined,
-        limit: PAGE_SIZE,
-        offset: 0
-      })
+      .fetchWordsByIds(missingIds)
       .then((rows) => {
-        if (cancelled) return;
-        setRemoteWords(rows);
-        setHasMore(rows.length === PAGE_SIZE);
+        if (cancelled || rows.length === 0) return;
+        setExtraWords((prev) => {
+          const next = { ...prev };
+          for (const w of rows) next[w.id] = w;
+          return next;
+        });
       })
       .catch(() => {
-        if (cancelled) return;
-        setRemoteWords([]);
-        setHasMore(false);
-      })
-      .finally(() => {
-        if (!cancelled) setRemoteLoading(false);
+        // Non-fatal offline fallback
       });
 
     return () => {
       cancelled = true;
     };
-  }, [cloudOnline, effectiveBook, chapterFilter, debouncedQuery]);
+  }, [cloudOnline, mergedWordMap, progressMap]);
 
-  const handleLoadMore = async () => {
-    if (!cloudOnline || loadingMore || !hasMore) return;
-    const nextOffset = offset + PAGE_SIZE;
-    setLoadingMore(true);
-    try {
-      const more = await apiClient.searchWords({
-        book: effectiveBook,
-        chapterId: chapterFilter !== "all" ? chapterFilter : undefined,
-        q: debouncedQuery || undefined,
-        limit: PAGE_SIZE,
-        offset: nextOffset
-      });
-      setRemoteWords((prev) => {
-        const seen = new Set(prev.map((w) => w.id));
-        const merged = [...prev];
-        for (const w of more) {
-          if (!seen.has(w.id)) merged.push(w);
-        }
-        return merged;
-      });
-      setOffset(nextOffset);
-      setHasMore(more.length === PAGE_SIZE);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  // Honor jump target from MapPage ("词海" button on any chapter -> straight into Screen 2)
+  useEffect(() => {
+    if (!lexiconChapterJump) return;
+    setSelectedChapterId(lexiconChapterJump);
+    setView("topic");
+    setUnexploredOpen(false);
+    setUnexploredLimit(UNEXPLORED_STEP);
+    setSearchOpen(false);
+    setQuery("");
+    clearLexiconChapterJump();
+  }, [lexiconChapterJump, clearLexiconChapterJump]);
 
-  // Combine server paginated results with local offline/custom words cleanly
-  const sourceWords = useMemo(() => {
-    if (!cloudOnline) {
-      return allLocalWords.filter((w) => bookChapterIds.has(w.chapterId));
-    }
-    if (filter === "weak" || filter === "learning" || filter === "mastered") {
-      const map = new Map<string, VocabWord>();
-      for (const w of remoteWords) map.set(w.id, w);
-      for (const w of allLocalWords) {
-        if (bookChapterIds.has(w.chapterId) && !map.has(w.id)) {
-          map.set(w.id, w);
-        }
-      }
-      return Array.from(map.values());
-    }
-    return remoteWords;
-  }, [allLocalWords, bookChapterIds, cloudOnline, filter, remoteWords]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return sourceWords.filter((w) => {
-      if (chapterFilter !== "all" && w.chapterId !== chapterFilter) return false;
-      const p = progressMap[w.id];
-      const status: MasteryStatus = p?.status ?? "new";
-      if (filter === "weak") {
-        const isWeak =
-          p && (p.manualOverride === "hard" || p.status === "learning" || p.dueAt <= now);
-        if (!isWeak) return false;
-      } else if (filter === "learning" && status !== "learning" && status !== "review") {
-        return false;
-      } else if (filter === "mastered" && status !== "mastered") {
-        return false;
-      } else if (filter === "new" && status !== "new") {
-        return false;
-      }
-
-      if (!q) return true;
-      return (
-        w.lemma.toLowerCase().includes(q) ||
-        w.coreMeaningZh.toLowerCase().includes(q) ||
-        w.ieltsSynonyms.some((s) => s.toLowerCase().includes(q))
-      );
+  // Load full word list whenever entering a Topic Knowledge Document Page
+  useEffect(() => {
+    if (view !== "topic" || !selectedChapterId || !cloudOnline) return;
+    let cancelled = false;
+    setChapterLoading(true);
+    void loadChapterWords(selectedChapterId).finally(() => {
+      if (!cancelled) setChapterLoading(false);
     });
-  }, [chapterFilter, filter, now, progressMap, query, sourceWords]);
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudOnline, loadChapterWords, selectedChapterId, view]);
 
-  // Ocean depth statistics for the tidal header
-  const oceanStats = useMemo(() => {
+  // Debounce collapsible iOS search bar
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  // Server search when search bar has a query
+  useEffect(() => {
+    if (!searchOpen || !debouncedQuery) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    if (!cloudOnline) {
+      const q = debouncedQuery.toLowerCase();
+      setSearchResults(
+        mergedWords
+          .filter(
+            (w) =>
+              bookChapterIds.has(w.chapterId) &&
+              (w.lemma.toLowerCase().includes(q) ||
+                w.coreMeaningZh.toLowerCase().includes(q) ||
+                w.ieltsSynonyms.some((s) => s.toLowerCase().includes(q)))
+          )
+          .slice(0, 30)
+      );
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    void apiClient
+      .searchWords({ book: effectiveBook, q: debouncedQuery, limit: 30, offset: 0 })
+      .then((rows) => {
+        if (!cancelled) setSearchResults(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setSearchResults([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSearchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookChapterIds, cloudOnline, debouncedQuery, effectiveBook, mergedWords, searchOpen]);
+
+  // Words belonging to current bookshelf
+  const bookWords = useMemo(
+    () => mergedWords.filter((w) => bookChapterIds.has(w.chapterId)),
+    [bookChapterIds, mergedWords]
+  );
+
+  // Learned / Weak / Mastered breakdowns for current bookshelf
+  const vaultStats = useMemo(() => {
     const total = bookChapters.reduce((sum, c) => sum + c.wordCount, 0);
-    let weak = 0;
-    let learning = 0;
-    let mastered = 0;
-    const seen = new Set<string>();
-    for (const w of [...allLocalWords, ...remoteWords]) {
-      if (seen.has(w.id) || !bookChapterIds.has(w.chapterId)) continue;
-      seen.add(w.id);
+    const weakList: VocabWord[] = [];
+    const learningList: VocabWord[] = [];
+    const masteredList: VocabWord[] = [];
+    const capturedList: VocabWord[] = [];
+
+    for (const w of bookWords) {
       const p = progressMap[w.id];
       if (!p || p.status === "new") continue;
+      capturedList.push(w);
       if (p.status === "mastered") {
-        mastered += 1;
+        masteredList.push(w);
       } else if (p.manualOverride === "hard" || p.status === "learning" || p.dueAt <= now) {
-        weak += 1;
+        weakList.push(w);
       } else {
-        learning += 1;
+        learningList.push(w);
       }
     }
+
+    // Sort captured words by most recently reviewed first
+    capturedList.sort((a, b) => {
+      const pa = progressMap[a.id]?.lastReviewedAt ?? 0;
+      const pb = progressMap[b.id]?.lastReviewedAt ?? 0;
+      return pb - pa;
+    });
+
+    const activeChapterCount = new Set(capturedList.map((w) => w.chapterId)).size;
+
     return {
-      total: Math.max(total, weak + learning + mastered),
-      weak,
-      learning,
-      mastered
+      total: Math.max(total, capturedList.length),
+      captured: capturedList,
+      weak: weakList,
+      learning: learningList,
+      mastered: masteredList,
+      activeChapterCount
     };
-  }, [allLocalWords, bookChapterIds, bookChapters, now, progressMap, remoteWords]);
+  }, [bookChapters, bookWords, now, progressMap]);
 
-  // Candidate pool for constellation neighbor resolution
-  const constellationPool = useMemo(() => {
-    const map = new Map<string, VocabWord>();
-    for (const w of allLocalWords) map.set(w.id, w);
-    for (const w of remoteWords) {
-      if (!map.has(w.id)) map.set(w.id, w);
+  // Recent Captures Horizontal Peek Rail (falls back gracefully to featured shelf words when brand new)
+  const recentRailWords = useMemo(() => {
+    if (vaultStats.captured.length > 0) return vaultStats.captured.slice(0, 10);
+    return bookWords
+      .filter((w) => (backlinkIndex[w.id]?.length ?? 0) > 0 || w.ieltsSynonyms.length > 0)
+      .slice(0, 8);
+  }, [backlinkIndex, bookWords, vaultStats.captured]);
+
+  // Episodes count per chapter
+  const episodesByChapter = useMemo(() => {
+    const grouped: Record<string, typeof allEpisodes> = {};
+    for (const ep of allEpisodes) {
+      const list = grouped[ep.chapterId] ?? [];
+      list.push(ep);
+      grouped[ep.chapterId] = list;
     }
-    return Array.from(map.values());
-  }, [allLocalWords, remoteWords]);
+    return grouped;
+  }, [allEpisodes]);
 
-  // Keep a valid focus word whenever entering Constellation mode or switching books
+  // Knowledge Folders: active (learned words or episodes) float cleanly to top
+  const orderedFolders = useMemo(() => {
+    const enriched = bookChapters.map((ch, idx) => {
+      const chWords = bookWords.filter((w) => w.chapterId === ch.id);
+      const learnedCount = chWords.filter((w) => {
+        const p = progressMap[w.id];
+        return p && p.status !== "new";
+      }).length;
+      const epCount = episodesByChapter[ch.id]?.length ?? 0;
+      const total = Math.max(ch.wordCount, chWords.length);
+      return { ch, idx, learnedCount, epCount, total };
+    });
+
+    return enriched.sort((a, b) => {
+      const aActive = a.learnedCount > 0 || a.epCount > 0 ? 1 : 0;
+      const bActive = b.learnedCount > 0 || b.epCount > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      if (a.learnedCount !== b.learnedCount) return b.learnedCount - a.learnedCount;
+      return a.ch.order - b.ch.order;
+    });
+  }, [bookChapters, bookWords, episodesByChapter, progressMap]);
+
+  // Selected Topic Chapter metadata & grouped capsules (Screen 2)
+  const selectedChapter = useMemo(
+    () => allChapters.find((c) => c.id === selectedChapterId) ?? null,
+    [allChapters, selectedChapterId]
+  );
+
+  const topicGroups = useMemo(() => {
+    if (!selectedChapter) {
+      return { weak: [], learning: [], mastered: [], unexplored: [], total: 0, learned: 0 };
+    }
+    const chWords = mergedWords.filter((w) => w.chapterId === selectedChapter.id);
+    const weak: VocabWord[] = [];
+    const learning: VocabWord[] = [];
+    const mastered: VocabWord[] = [];
+    const unexplored: VocabWord[] = [];
+
+    for (const w of chWords) {
+      const p = progressMap[w.id];
+      if (!p || p.status === "new") {
+        unexplored.push(w);
+      } else if (p.status === "mastered") {
+        mastered.push(w);
+      } else if (p.manualOverride === "hard" || p.status === "learning" || p.dueAt <= now) {
+        weak.push(w);
+      } else {
+        learning.push(w);
+      }
+    }
+    const learned = weak.length + learning.length + mastered.length;
+    const total = Math.max(selectedChapter.wordCount, chWords.length);
+    return { weak, learning, mastered, unexplored, total, learned };
+  }, [mergedWords, now, progressMap, selectedChapter]);
+
+  // Active Word for Screen 3 (Word Knowledge Note + 1-Hop Constellation)
   const activeFocusWord = useMemo(() => {
-    if (focusWord && bookChapterIds.has(focusWord.chapterId)) return focusWord;
-    // Prefer a rich word with backlinks & synonyms for an impressive immediate constellation
-    const bookPool = filtered.length > 0 ? filtered : sourceWords;
-    const rich = bookPool.find(
-      (w) => (backlinkIndex[w.id]?.length ?? 0) > 0 && w.ieltsSynonyms.length > 0
-    );
-    return rich ?? bookPool[0] ?? constellationPool.find((w) => bookChapterIds.has(w.chapterId)) ?? null;
-  }, [backlinkIndex, bookChapterIds, constellationPool, filtered, focusWord, sourceWords]);
+    if (focusWord) return focusWord;
+    const rich =
+      recentRailWords.find(
+        (w) => (backlinkIndex[w.id]?.length ?? 0) > 0 && w.ieltsSynonyms.length > 0
+      ) ?? recentRailWords[0];
+    return rich ?? bookWords[0] ?? null;
+  }, [backlinkIndex, bookWords, focusWord, recentRailWords]);
 
-  // Automatically fetch cached visual for the center focus word in Constellation view
+  // Auto-load visual mnemonic for Screen 3 active word
   useEffect(() => {
-    if (viewMode !== "constellation" || !activeFocusWord || !cloudOnline) return;
+    if (view !== "note" || !activeFocusWord || !cloudOnline) return;
     if (wordVisuals[activeFocusWord.id]?.status === "ready") return;
     void ensureWordVisual(activeFocusWord.id);
-  }, [activeFocusWord, cloudOnline, ensureWordVisual, viewMode, wordVisuals]);
+  }, [activeFocusWord, cloudOnline, ensureWordVisual, view, wordVisuals]);
 
   const constellationNodes = useMemo(() => {
     if (!activeFocusWord) return [];
     return buildLocalConstellation({
       center: activeFocusWord,
-      candidatePool: constellationPool,
+      candidatePool: mergedWords,
       backlinks: backlinkIndex[activeFocusWord.id] ?? [],
       progressMap,
-      maxNodes: 8
+      maxNodes: 6
     });
-  }, [activeFocusWord, backlinkIndex, constellationPool, progressMap]);
+  }, [activeFocusWord, backlinkIndex, mergedWords, progressMap]);
 
-  const enterConstellationFor = (word: VocabWord) => {
+  // Navigation helpers
+  const openTopic = (chapterId: string) => {
+    setSelectedChapterId(chapterId);
+    setUnexploredOpen(false);
+    setUnexploredLimit(UNEXPLORED_STEP);
+    setView("topic");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openNote = (word: VocabWord, origin: "vault" | "topic" | "collection") => {
+    setExtraWords((prev) => (prev[word.id] ? prev : { ...prev, [word.id]: word }));
+    setFocusWord(word);
+    setFocusTrail([]);
+    setTransientSynonym(null);
+    setNoteOrigin(origin);
+    setView("note");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openCollection = (kind: CollectionFilter) => {
+    setCollectionFilter(kind);
+    setView("collection");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const hopToWord = (word: VocabWord) => {
     if (activeFocusWord && activeFocusWord.id !== word.id) {
       setFocusTrail((prev) => [...prev.slice(-7), activeFocusWord]);
     }
+    setExtraWords((prev) => (prev[word.id] ? prev : { ...prev, [word.id]: word }));
     setFocusWord(word);
-    setTransientSynonymMsg(null);
-    setViewMode("constellation");
+    setTransientSynonym(null);
   };
 
-  const handleJumpToSynonym = async (synonymRaw: string) => {
-    const syn = synonymRaw.trim();
+  const handleJumpToSynonym = async (synRaw: string) => {
+    const syn = synRaw.trim();
     if (!syn) return;
-    setTransientSynonymMsg(null);
+    setTransientSynonym(null);
 
-    // 1. Check local pool first
-    const localHit = constellationPool.find(
-      (w) => w.lemma.toLowerCase() === syn.toLowerCase()
-    );
+    const localHit = mergedWords.find((w) => w.lemma.toLowerCase() === syn.toLowerCase());
     if (localHit) {
-      enterConstellationFor(localHit);
+      hopToWord(localHit);
       return;
     }
 
-    // 2. Search backend across ALL 7,736 words (IELTS + DK)
     if (cloudOnline) {
       setLoadingNodeLabel(syn);
       try {
@@ -369,38 +491,19 @@ export function LexiconPage() {
         const exact =
           matches.find((w) => w.lemma.toLowerCase() === syn.toLowerCase()) ?? matches[0];
         if (exact && exact.lemma.toLowerCase() === syn.toLowerCase()) {
-          // Ensure shelf switches smoothly if synonym belongs to the other bookshelf
-          const targetBook = exact.chapterId.startsWith("dk") ? "dk_10000" : "ielts_22";
-          if (targetBook !== effectiveBook && hasDkShelf) {
-            setActiveBook(targetBook);
-          }
-          setRemoteWords((prev) =>
-            prev.some((w) => w.id === exact.id) ? prev : [exact, ...prev]
-          );
-          if (activeFocusWord) {
-            setFocusTrail((prev) => [...prev.slice(-7), activeFocusWord]);
-          }
-          setFocusWord(exact);
-          setViewMode("constellation");
+          hopToWord(exact);
           return;
         }
-        // Fallback: quick gloss preview with 1-tap add-to-ocean option
         const gloss = await lookupQuickGlossOnline(syn);
-        setTransientSynonymMsg({
+        setTransientSynonym({
           lemma: gloss.lemma || syn,
           zh: gloss.zh,
           en: gloss.en
         });
-        setViewMode("constellation");
       } finally {
         setLoadingNodeLabel(null);
       }
-      return;
     }
-
-    // Offline fallback: put into search bar in catalog mode
-    setQuery(syn);
-    setViewMode("catalog");
   };
 
   const handleSelectConstellationNode = (node: ConstellationNode) => {
@@ -410,31 +513,32 @@ export function LexiconPage() {
       return;
     }
     if (node.word) {
-      enterConstellationFor(node.word);
+      hopToWord(node.word);
       return;
     }
     void handleJumpToSynonym(node.label);
   };
 
   const handleShuffleFocus = () => {
-    const pool = filtered.length > 1 ? filtered : sourceWords;
+    const pool =
+      view === "note" && noteOrigin === "topic" && selectedChapter
+        ? mergedWords.filter((w) => w.chapterId === selectedChapter.id)
+        : vaultStats.captured.length > 2
+          ? vaultStats.captured
+          : bookWords;
     if (pool.length <= 1) return;
     const candidates = pool.filter((w) => w.id !== activeFocusWord?.id);
     const pick = candidates[Math.floor(Math.random() * candidates.length)];
-    if (pick) {
-      setTransientSynonymMsg(null);
-      if (activeFocusWord) setFocusTrail((prev) => [...prev.slice(-7), activeFocusWord]);
-      setFocusWord(pick);
-    }
+    if (pick) hopToWord(pick);
   };
 
   const trimmedQuery = query.trim();
   const canLookupNewWord =
     cloudOnline &&
-    !remoteLoading &&
+    !searchLoading &&
     debouncedQuery === trimmedQuery &&
     ENGLISH_QUERY_RE.test(trimmedQuery) &&
-    !sourceWords.some((w) => w.lemma.toLowerCase() === trimmedQuery.toLowerCase());
+    !searchResults.some((w) => w.lemma.toLowerCase() === trimmedQuery.toLowerCase());
 
   const handleLookupAndAdd = async (explicitWord?: string) => {
     const target = (explicitWord ?? trimmedQuery).trim();
@@ -446,25 +550,16 @@ export function LexiconPage() {
     setAddingWord(true);
     setAddMsg(null);
     try {
-      const res = await lookupAndAddWordToDb(
-        target,
-        chapterFilter !== "all" ? chapterFilter : undefined
-      );
+      const res = await lookupAndAddWordToDb(target, selectedChapterId ?? undefined);
+      setExtraWords((prev) => ({ ...prev, [res.word.id]: res.word }));
       setAddMsg(
-        res.created
-          ? `已从云端检索并收录「${res.word.lemma}」至词海！`
-          : `「${res.word.lemma}」已在词海中，已为你定位。`
+        res.created ? `已收录「${res.word.lemma}」至个人词海` : `已定位「${res.word.lemma}」`
       );
-      setFilter("all");
-      setChapterFilter("all");
-      setTransientSynonymMsg(null);
-      setRemoteWords((prev) =>
-        prev.some((w) => w.id === res.word.id) ? prev : [res.word, ...prev]
-      );
-      if (viewMode === "constellation") {
-        setFocusWord(res.word);
+      setTransientSynonym(null);
+      if (view === "note") {
+        hopToWord(res.word);
       } else {
-        setQuery(res.word.lemma);
+        openNote(res.word, "vault");
       }
     } catch (err) {
       setAddMsg(err instanceof Error ? err.message : "检索收录失败，请稍后重试");
@@ -473,576 +568,1128 @@ export function LexiconPage() {
     }
   };
 
-  const toggleWordVisual = (wordId: string) => {
-    const nextOpen = !openVisualIds[wordId];
-    setOpenVisualIds((prev) => ({ ...prev, [wordId]: nextOpen }));
-    if (nextOpen && cloudOnline && wordVisuals[wordId]?.status !== "ready") {
-      void ensureWordVisual(wordId);
-    }
-  };
+  const formatCode = (order: number, idx: number, isDk: boolean) =>
+    isDk
+      ? `DK ${String(order > 100 ? order - 100 : idx + 1).padStart(2, "0")}`
+      : `Ch.${String(order).padStart(2, "0")}`;
 
-  const renderWordCard = (word: VocabWord, opts?: { expandedVisualDefault?: boolean; isFocusCard?: boolean }) => {
+  // =========================================================================
+  // SCREEN 3: WORD KNOWLEDGE NOTE + 1-HOP DYNAMIC CONSTELLATION
+  // =========================================================================
+  if (view === "note" && activeFocusWord) {
+    const word = activeFocusWord;
     const prog = progressMap[word.id];
-    const status: MasteryStatus = prog?.status ?? "new";
-    const badge = STATUS_BADGE[status];
+    const isHard = prog?.manualOverride === "hard";
+    const isSlashed = prog?.manualOverride === "slashed" || prog?.status === "mastered";
     const audioKey = `lex:${word.id}`;
     const isPlaying = audioState.status === "playing" && audioState.activeKey === audioKey;
-    const isLoading = audioState.status === "loading" && audioState.activeKey === audioKey;
-    const visualOpen = opts?.expandedVisualDefault ? true : Boolean(openVisualIds[word.id]);
-    const visual = wordVisuals[word.id];
-    const isDkWord = word.chapterId.startsWith("dk");
+    const isLoadingAudio = audioState.status === "loading" && audioState.activeKey === audioKey;
     const backlinks = backlinkIndex[word.id] ?? [];
-    const backlinkOpen = opts?.isFocusCard ? backlinks.length > 0 : Boolean(openBacklinkIds[word.id]);
+    const wordChapter = allChapters.find((c) => c.id === word.chapterId);
+    const backLabel =
+      noteOrigin === "topic" && selectedChapter
+        ? selectedChapter.titleZh
+        : noteOrigin === "collection"
+          ? "沉淀清单"
+          : "词海";
 
     return (
-      <div key={word.id} className="lg-paper rounded-[22px] p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <span className="font-editorial text-[18px] font-bold text-[#1D1D1F] dark:text-white">
-                {word.lemma}
-              </span>
-              {word.phoneticUK && (
-                <span className="font-mono text-xs text-[#6E6E73] dark:text-[#98989D]">
-                  {preferences.accent === "en-US" && word.phoneticUS
-                    ? word.phoneticUS
-                    : word.phoneticUK}
-                </span>
-              )}
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
-                {badge.label}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-[#3A3A3C] dark:text-[#E5E5EA]">
-              <span className="mr-1 font-medium text-[#0066CC] dark:text-[#64B5FF]">
-                {word.pos}
-              </span>
-              {word.coreMeaningZh}
-            </p>
-          </div>
-
-          <GlassIconDroplet
-            onClick={() =>
-              speechSynthesizer.speakWord(
-                word.lemma,
-                preferences.accent,
-                preferences.speechRate,
-                preferences.voiceGender,
-                audioKey
-              )
-            }
-            ariaLabel={`朗读 ${word.lemma}`}
-            active={isPlaying}
-            size="sm"
+      <div className="space-y-5 px-5 pb-32 pt-3">
+        {/* Native iOS 44pt Detail Header */}
+        <header className="flex h-11 items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setView(noteOrigin)}
+            className="-ml-1.5 inline-flex items-center gap-0.5 text-[17px] font-normal text-[#007AFF] transition active:opacity-60 dark:text-[#0A84FF]"
           >
-            {isLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Volume2 className={`h-3.5 w-3.5 ${isPlaying ? "animate-pulse" : ""}`} />
-            )}
-          </GlassIconDroplet>
-        </div>
+            <ChevronLeft className="h-6 w-6 stroke-[2.2]" />
+            <span className="max-w-[130px] truncate">{backLabel}</span>
+          </button>
 
-        {/* Smooth Visual Frame */}
-        <AnimatePresence initial={false}>
-          {visualOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.22 }}
-              className="mt-3 overflow-hidden"
-            >
-              <WordVisualFrame
-                visual={visual}
-                loading={Boolean(visualLoadingIds[word.id])}
-                stage={2}
-                compact
-                onRequestGenerate={
-                  cloudOnline ? () => void ensureWordVisual(word.id) : undefined
-                }
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Interactive Knowledge-Base Synonym Links (tap to hop in Constellation!) */}
-        {word.ieltsSynonyms.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {word.ieltsSynonyms.map((syn) => (
-              <button
-                key={syn}
-                type="button"
-                onClick={() => void handleJumpToSynonym(syn)}
-                title={`点击在词海星图中探索 ${syn}`}
-                className="inline-flex items-center gap-1 rounded-full bg-[#007AFF]/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-[#0066CC] transition hover:bg-[#007AFF]/[0.16] active:scale-95 dark:bg-[#0A84FF]/[0.18] dark:text-[#64B5FF]"
-              >
-                <span className="h-1 w-1 rounded-full bg-current opacity-60" />
-                {syn}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Episode Backlink Chips (Knowledge Base Bidirectional Links) */}
-        {backlinks.length > 0 && (
-          <div className="mt-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {backlinks.map((bl) => {
-                const epTitle = bl.episodeTitle.split(/\s*·\s*/)[0].trim();
-                return (
-                  <button
-                    key={bl.episodeId}
-                    type="button"
-                    onClick={() =>
-                      setOpenBacklinkIds((prev) => ({
-                        ...prev,
-                        [word.id]: !prev[word.id]
-                      }))
-                    }
-                    className="inline-flex items-center gap-1 rounded-full bg-[#AF52DE]/[0.1] px-2.5 py-0.5 text-[11px] font-medium text-[#7B2FA3] transition hover:bg-[#AF52DE]/[0.16] dark:bg-[#BF5AF2]/[0.18] dark:text-[#E2A8FF]"
-                  >
-                    <Clapperboard className="h-3 w-3" />
-                    出场于 · {epTitle}
-                  </button>
-                );
-              })}
-            </div>
-
-            <AnimatePresence initial={false}>
-              {backlinkOpen && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.18 }}
-                  className="mt-2 space-y-1.5 overflow-hidden"
-                >
-                  {backlinks.map((bl) => {
-                    const ep = episodeMap[bl.episodeId];
-                    return (
-                      <div
-                        key={bl.episodeId}
-                        className="rounded-2xl border border-[#AF52DE]/15 bg-[#AF52DE]/[0.04] px-3 py-2 text-xs dark:border-[#BF5AF2]/20 dark:bg-[#BF5AF2]/[0.08]"
-                      >
-                        {bl.snippetEn && (
-                          <p className="font-editorial text-[12.5px] leading-relaxed text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            “{bl.snippetEn.replace(/^["“]+|["”]+$/g, "")}”
-                          </p>
-                        )}
-                        {bl.snippetZh && (
-                          <p className="mt-0.5 text-[11px] text-[#6E6E73] dark:text-[#AEAEB2]">
-                            {bl.snippetZh}
-                          </p>
-                        )}
-                        {ep && (
-                          <button
-                            type="button"
-                            onClick={() => launchEpisode(ep)}
-                            className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#7B2FA3] hover:underline dark:text-[#E2A8FF]"
-                          >
-                            <Play className="h-2.5 w-2.5 fill-current" />
-                            重游《{bl.episodeTitle.split(/\s*·\s*/)[0].trim()}》
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )}
-
-        {word.etymologyHint && (
-          <p className="mt-2 text-xs leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
-            {word.etymologyHint}
-          </p>
-        )}
-
-        <div className="mt-3 flex items-center justify-between border-t border-black/[0.06] pt-2.5 text-[11px] dark:border-white/[0.08]">
-          <span className="font-mono text-[#86868B] dark:text-[#8E8E93]">
-            {isDkWord ? "DK 实景图" : `Band ${word.bandLevel.toFixed(1)}`}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {!opts?.isFocusCard && (
-              <button
-                type="button"
-                onClick={() => enterConstellationFor(word)}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-black/[0.045] px-2.5 font-medium text-[#515154] transition hover:bg-[#007AFF]/12 hover:text-[#0066CC] dark:bg-white/[0.08] dark:text-[#D1D1D6]"
-              >
-                <Orbit className="h-3 w-3" />
-                星图
-              </button>
-            )}
-            {cloudOnline && !opts?.expandedVisualDefault && (
-              <button
-                type="button"
-                onClick={() => toggleWordVisual(word.id)}
-                className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 font-medium transition ${
-                  visualOpen
-                    ? "bg-[#007AFF]/14 text-[#0066CC] dark:bg-[#0A84FF]/22 dark:text-[#64B5FF]"
-                    : "bg-black/[0.045] text-[#515154] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#D1D1D6]"
-                }`}
-              >
-                <ImageIcon className="h-3 w-3" />
-                {visualOpen ? "收起图" : "联想图"}
-              </button>
-            )}
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void manualMarkWord(word.id, "hard")}
-              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 font-medium transition ${
-                prog?.manualOverride === "hard"
-                  ? "bg-[#FF3B30]/14 text-[#D70015] ring-1 ring-[#FF3B30]/35 dark:bg-[#FF453A]/22 dark:text-[#FF6961]"
-                  : "bg-black/[0.045] text-[#515154] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#D1D1D6]"
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-medium transition active:scale-95 ${
+                isHard
+                  ? "bg-[#FF3B30]/12 text-[#FF3B30] dark:bg-[#FF453A]/20 dark:text-[#FF453A]"
+                  : "bg-[rgba(118,118,128,0.12)] text-[rgba(60,60,67,0.68)] dark:bg-[rgba(118,118,128,0.28)] dark:text-[rgba(235,235,245,0.66)]"
               }`}
             >
-              <Flame className="h-3 w-3" />
+              <Flame className="h-3.5 w-3.5" />
               标难
             </button>
             <button
               type="button"
               onClick={() => void manualMarkWord(word.id, "slashed")}
-              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 font-medium transition ${
-                prog?.manualOverride === "slashed"
-                  ? "bg-[#34C759]/16 text-[#1B8A3A] ring-1 ring-[#34C759]/35 dark:bg-[#30D158]/22 dark:text-[#63E686]"
-                  : "bg-black/[0.045] text-[#515154] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#D1D1D6]"
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-medium transition active:scale-95 ${
+                isSlashed
+                  ? "bg-[#34C759]/14 text-[#28A745] dark:bg-[#30D158]/20 dark:text-[#30D158]"
+                  : "bg-[rgba(118,118,128,0.12)] text-[rgba(60,60,67,0.68)] dark:bg-[rgba(118,118,128,0.28)] dark:text-[rgba(235,235,245,0.66)]"
               }`}
             >
-              {prog?.manualOverride === "slashed" ? (
-                <Check className="h-3 w-3" />
-              ) : (
-                <BookOpenCheck className="h-3 w-3" />
+              <Check className="h-3.5 w-3.5" />
+              已掌握
+            </button>
+          </div>
+        </header>
+
+        {/* Unified Apple Dictionary Look-Up Note Card */}
+        <section className="lg-paper space-y-4 rounded-[24px] p-5">
+          {/* Headword + Phonetic + Audio */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h1 className="font-editorial text-[30px] font-bold leading-[1.1] tracking-[-0.02em] text-black dark:text-white">
+                  {word.lemma}
+                </h1>
+                {word.phoneticUK && (
+                  <span className="text-[14px] text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                    {preferences.accent === "en-US" && word.phoneticUS
+                      ? word.phoneticUS
+                      : word.phoneticUK}
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 text-[16px] leading-[1.45] text-black dark:text-white">
+                <span className="font-editorial mr-1.5 font-semibold italic text-[#007AFF] dark:text-[#0A84FF]">
+                  {word.pos}
+                </span>
+                {word.coreMeaningZh}
+              </p>
+              {wordChapter && (
+                <button
+                  type="button"
+                  onClick={() => openTopic(wordChapter.id)}
+                  className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-[rgba(60,60,67,0.52)] hover:text-[#007AFF] dark:text-[rgba(235,235,245,0.48)] dark:hover:text-[#0A84FF]"
+                >
+                  <span>归属海域 · {wordChapter.titleZh}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
               )}
-              斩词
+            </div>
+
+            <button
+              type="button"
+              aria-label={`朗读 ${word.lemma}`}
+              onClick={() =>
+                speechSynthesizer.speakWord(
+                  word.lemma,
+                  preferences.accent,
+                  preferences.speechRate,
+                  preferences.voiceGender,
+                  audioKey
+                )
+              }
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#007AFF]/12 text-[#007AFF] transition active:scale-92 dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
+            >
+              {isLoadingAudio ? (
+                <Loader2 className="h-[18px] w-[18px] animate-spin" />
+              ) : (
+                <Volume2 className={`h-[19px] w-[19px] ${isPlaying ? "animate-pulse" : ""}`} />
+              )}
+            </button>
+          </div>
+
+          {/* Hairline-Separated Visual Mnemonic & Context Backlinks */}
+          <div className="ios-hairline-t space-y-4 pt-4">
+            {cloudOnline && (
+              <WordVisualFrame
+                visual={wordVisuals[word.id]}
+                loading={Boolean(visualLoadingIds[word.id])}
+                stage={2}
+                compact
+                onRequestGenerate={() => void ensureWordVisual(word.id)}
+              />
+            )}
+
+            {word.etymologyHint && (
+              <div className="rounded-[16px] bg-[#F5F5F9] px-3.5 py-3 text-[13.5px] leading-[1.5] text-[rgba(60,60,67,0.78)] dark:bg-[#2C2C2E] dark:text-[rgba(235,235,245,0.78)]">
+                <div className="text-[12px] font-semibold text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.46)]">
+                  词根与记忆线索
+                </div>
+                <p className="mt-1">{word.etymologyHint}</p>
+              </div>
+            )}
+
+            {/* Apple Books Quote Backlinks */}
+            {backlinks.length > 0 && (
+              <div className="space-y-3">
+                {backlinks.slice(0, 2).map((bl) => {
+                  const ep = episodeMap[bl.episodeId];
+                  return (
+                    <div
+                      key={bl.episodeId}
+                      className="border-l-[2.5px] border-[#007AFF] pl-3.5 dark:border-[#0A84FF]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="truncate font-medium text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+                          剧场语境 · {primaryEpisodeTitle(bl.episodeTitle)}
+                        </span>
+                        {ep && (
+                          <button
+                            type="button"
+                            onClick={() => launchEpisode(ep)}
+                            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[#007AFF] dark:text-[#0A84FF]"
+                          >
+                            重游
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {bl.snippetEn && (
+                        <p className="font-editorial mt-1.5 text-[15px] leading-[1.55] text-black dark:text-white">
+                          “{bl.snippetEn.replace(/^["“]+|["”]+$/g, "")}”
+                        </p>
+                      )}
+                      {bl.snippetZh && (
+                        <p className="mt-1 text-[13px] leading-relaxed text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                          {bl.snippetZh}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Transient Uncatalogued Synonym Quick Preview + 1-Tap Ingestion */}
+        {transientSynonym && (
+          <div className="lg-paper flex items-center justify-between gap-3 rounded-[20px] p-4">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="font-editorial text-[17px] font-bold text-black dark:text-white">
+                  {transientSynonym.lemma}
+                </span>
+                <span className="text-[12px] text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+                  词海暂未收录
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[13px] text-[rgba(60,60,67,0.72)] dark:text-[rgba(235,235,245,0.7)]">
+                {transientSynonym.zh || transientSynonym.en || "可一键检索并收入个人词海"}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={addingWord}
+              onClick={() => void handleLookupAndAdd(transientSynonym.lemma)}
+              className="lg-btn-primary inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-[13px] font-semibold"
+            >
+              {addingWord ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              收录
+            </button>
+          </div>
+        )}
+
+        {/* Embedded 1-Hop Dynamic Constellation Graph */}
+        <WordConstellationGraph
+          center={word}
+          nodes={constellationNodes}
+          trail={focusTrail}
+          loadingNodeLabel={loadingNodeLabel}
+          onSelectNode={handleSelectConstellationNode}
+          onStepBack={() => {
+            const prev = focusTrail[focusTrail.length - 1];
+            if (!prev) return;
+            setFocusTrail((t) => t.slice(0, -1));
+            setFocusWord(prev);
+            setTransientSynonym(null);
+          }}
+          onShuffle={handleShuffleFocus}
+          onSpeakCenter={() =>
+            speechSynthesizer.speakWord(
+              word.lemma,
+              preferences.accent,
+              preferences.speechRate,
+              preferences.voiceGender,
+              `const:${word.id}`
+            )
+          }
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // SCREEN 2B: FILTERED ACCUMULATED CAPSULE COLLECTION (全部沉淀 / 待巩固 / 已掌握)
+  // =========================================================================
+  if (view === "collection") {
+    const title =
+      collectionFilter === "weak"
+        ? "浅海待捞 · 优先巩固"
+        : collectionFilter === "mastered"
+          ? "已沉淀珍珠 · 已掌握"
+          : "全部已沉淀词汇";
+    const list =
+      collectionFilter === "weak"
+        ? vaultStats.weak
+        : collectionFilter === "mastered"
+          ? vaultStats.mastered
+          : vaultStats.captured;
+
+    return (
+      <div className="space-y-6 px-5 pb-32 pt-3">
+        <header className="flex h-11 items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setView("vault")}
+            className="-ml-1.5 inline-flex items-center gap-0.5 text-[17px] font-normal text-[#007AFF] transition active:opacity-60 dark:text-[#0A84FF]"
+          >
+            <ChevronLeft className="h-6 w-6 stroke-[2.2]" />
+            <span>词海</span>
+          </button>
+          <span className="ios-num text-[14px] font-medium text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+            共 {list.length} 词
+          </span>
+        </header>
+
+        <div className="space-y-3">
+          <h1 className="text-[28px] font-bold leading-[1.15] tracking-[-0.025em] text-black dark:text-white">
+            {title}
+          </h1>
+          <GlassSegmentedControl
+            layoutId="collection-kind-switch"
+            size="md"
+            fullWidth
+            value={collectionFilter}
+            onChange={(val) => setCollectionFilter(val)}
+            options={[
+              { value: "all", label: `全部 (${vaultStats.captured.length})` },
+              { value: "weak", label: `待巩固 (${vaultStats.weak.length})` },
+              { value: "mastered", label: `已掌握 (${vaultStats.mastered.length})` }
+            ]}
+          />
+        </div>
+
+        {list.length > 0 ? (
+          <div className="lg-paper rounded-[22px] p-4">
+            <div className="flex flex-wrap gap-2">
+              {list.map((w) => {
+                const p = progressMap[w.id];
+                const isWeak =
+                  p && (p.manualOverride === "hard" || p.status === "learning" || p.dueAt <= now);
+                const isMastered = p?.status === "mastered";
+                const chipBg = isMastered
+                  ? "bg-[#34C759]/12 dark:bg-[#30D158]/16"
+                  : isWeak
+                    ? "bg-[#FF3B30]/10 dark:bg-[#FF453A]/16"
+                    : "bg-[rgba(118,118,128,0.08)] dark:bg-[rgba(118,118,128,0.2)]";
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => openNote(w, "collection")}
+                    className={`inline-flex min-h-[38px] items-center gap-2 rounded-[13px] px-3.5 py-1.5 text-left transition active:scale-95 ${chipBg}`}
+                  >
+                    <span className="font-editorial text-[15px] font-bold text-black dark:text-white">
+                      {w.lemma}
+                    </span>
+                    <span className="h-3 w-[1px] bg-black/15 dark:bg-white/20" />
+                    <span className="text-[13px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      {shortMeaning(w.coreMeaningZh, 6)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="lg-paper rounded-[22px] px-5 py-10 text-center">
+            <p className="text-[15px] font-medium text-black dark:text-white">暂无该分类沉淀词</p>
+            <p className="mt-1.5 text-[13px] text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+              在剧场中轻点生词释义，词汇会自动沉淀到这里。
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // SCREEN 2: TOPIC KNOWLEDGE DOCUMENT PAGE (Apple Notes Inset Grouped)
+  // =========================================================================
+  if (view === "topic" && selectedChapter) {
+    const isDk = selectedChapter.bookSource === "dk_10000";
+    const chIdx = bookChapters.findIndex((c) => c.id === selectedChapter.id);
+    const code = formatCode(selectedChapter.order, Math.max(0, chIdx), isDk);
+    const topicEps = episodesByChapter[selectedChapter.id] ?? [];
+    const ringPct =
+      topicGroups.total > 0 ? Math.min(1, topicGroups.learned / topicGroups.total) : 0;
+    const ringDash = 88;
+    const ringOffset = ringDash * (1 - ringPct);
+    const visibleUnexplored = topicGroups.unexplored.slice(0, unexploredLimit);
+
+    return (
+      <div className="space-y-6 px-5 pb-32 pt-3">
+        {/* Native iOS 44pt Nav Bar */}
+        <header className="flex h-11 items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setView("vault")}
+            className="-ml-1.5 inline-flex items-center gap-0.5 text-[17px] font-normal text-[#007AFF] transition active:opacity-60 dark:text-[#0A84FF]"
+          >
+            <ChevronLeft className="h-6 w-6 stroke-[2.2]" />
+            <span>词海</span>
+          </button>
+          <span className="ios-num text-[15px] font-semibold text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+            {code}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const seed =
+                topicGroups.weak[0] ??
+                topicGroups.learning[0] ??
+                topicGroups.mastered[0] ??
+                topicGroups.unexplored[0];
+              if (seed) openNote(seed, "topic");
+            }}
+            className="lg-chrome inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
+          >
+            <Orbit className="h-3.5 w-3.5" />
+            星图
+          </button>
+        </header>
+
+        {/* Open Editorial Document Hero (Directly on Canvas) */}
+        <div className="flex items-start justify-between gap-4 px-0.5">
+          <div className="min-w-0">
+            <h1 className="text-[28px] font-bold leading-[1.15] tracking-[-0.025em] text-black dark:text-white">
+              {selectedChapter.titleZh}
+            </h1>
+            <p className="font-editorial mt-1 truncate text-[15px] italic text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+              {selectedChapter.titleEn}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5 pt-1">
+            <div className="ios-num text-right">
+              <div className="text-[15px] font-semibold leading-none text-black dark:text-white">
+                {topicGroups.learned} / {topicGroups.total}
+              </div>
+              <div className="mt-1 text-[12px] text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                已沉淀
+              </div>
+            </div>
+            <svg className="h-9 w-9 -rotate-90" viewBox="0 0 36 36">
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.2"
+                className="text-[rgba(118,118,128,0.14)] dark:text-[rgba(118,118,128,0.28)]"
+              />
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.2"
+                strokeDasharray={ringDash}
+                strokeDashoffset={ringOffset}
+                strokeLinecap="round"
+                className="text-[#007AFF] transition-all duration-500 dark:text-[#0A84FF]"
+              />
+            </svg>
+          </div>
+        </div>
+
+        {/* Backlinked Theater Episodes (Apple Inset Grouped Rows) */}
+        {topicEps.length > 0 && (
+          <section className="space-y-2">
+            <div className="px-1 text-[13px] font-medium text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+              关联剧目 · 语境溯源
+            </div>
+            <div className="lg-paper overflow-hidden rounded-[18px]">
+              {topicEps.map((ep, idx) => {
+                const isAi = ep.source === "ai";
+                return (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => launchEpisode(ep)}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition active:bg-black/[0.03] dark:active:bg-white/[0.04] ${
+                      idx < topicEps.length - 1 ? "ios-hairline-b" : ""
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${
+                          isAi
+                            ? "bg-[#5856D6]/12 text-[#5856D6] dark:bg-[#5E5CE6]/22 dark:text-[#7D7AFF]"
+                            : "bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
+                        }`}
+                      >
+                        {isAi ? (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        ) : (
+                          <Play className="h-3 w-3 fill-current" />
+                        )}
+                      </span>
+                      <span className="truncate text-[15px] font-medium text-black dark:text-white">
+                        {primaryEpisodeTitle(ep.title)}
+                      </span>
+                    </div>
+                    <span className="ios-num inline-flex shrink-0 items-center gap-0.5 text-[13px] text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                      {isAi ? "AI · " : ""}
+                      {ep.targetWordIds.length} 词
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Group 1: Shallow Water (Needs Review) */}
+        {topicGroups.weak.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between px-1 text-[13px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                <span className="h-[7px] w-[7px] rounded-full bg-[#FF3B30] dark:bg-[#FF453A]" />
+                浅海待捞 · 优先巩固
+              </span>
+              <span className="ios-num text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                {topicGroups.weak.length} 词
+              </span>
+            </div>
+            <div className="lg-paper rounded-[22px] p-4">
+              <div className="flex flex-wrap gap-2">
+                {topicGroups.weak.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => openNote(w, "topic")}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-[13px] bg-[#FF3B30]/10 px-3.5 py-1.5 text-left transition active:scale-95 dark:bg-[#FF453A]/16"
+                  >
+                    <span className="font-editorial text-[15px] font-bold text-black dark:text-white">
+                      {w.lemma}
+                    </span>
+                    <span className="h-3 w-[1px] bg-black/15 dark:bg-white/20" />
+                    <span className="text-[13px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      {shortMeaning(w.coreMeaningZh, 6)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Group 2: In-Current Learning */}
+        {topicGroups.learning.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between px-1 text-[13px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                <span className="h-[7px] w-[7px] rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" />
+                洋流在学
+              </span>
+              <span className="ios-num text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                {topicGroups.learning.length} 词
+              </span>
+            </div>
+            <div className="lg-paper rounded-[22px] p-4">
+              <div className="flex flex-wrap gap-2">
+                {topicGroups.learning.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => openNote(w, "topic")}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-[13px] bg-[#007AFF]/10 px-3.5 py-1.5 text-left transition active:scale-95 dark:bg-[#0A84FF]/16"
+                  >
+                    <span className="font-editorial text-[15px] font-bold text-black dark:text-white">
+                      {w.lemma}
+                    </span>
+                    <span className="h-3 w-[1px] bg-black/15 dark:bg-white/20" />
+                    <span className="text-[13px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      {shortMeaning(w.coreMeaningZh, 6)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Group 3: Pearls (Mastered) */}
+        {topicGroups.mastered.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between px-1 text-[13px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                <span className="h-[7px] w-[7px] rounded-full bg-[#34C759] dark:bg-[#30D158]" />
+                已沉淀珍珠
+              </span>
+              <span className="ios-num text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+                {topicGroups.mastered.length} 词
+              </span>
+            </div>
+            <div className="lg-paper rounded-[22px] p-4">
+              <div className="flex flex-wrap gap-2">
+                {topicGroups.mastered.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => openNote(w, "topic")}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[12px] bg-[#34C759]/12 px-3 py-1.5 text-[14px] transition active:scale-95 dark:bg-[#30D158]/16"
+                  >
+                    <span className="font-editorial font-semibold text-black dark:text-white">
+                      {w.lemma}
+                    </span>
+                    <span className="text-[13px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      {shortMeaning(w.coreMeaningZh, 5)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Calm Empty-Accumulation Card when chapter has 0 learned words yet */}
+        {topicGroups.learned === 0 && (
+          <div className="lg-paper rounded-[22px] p-5 text-center">
+            <p className="text-[16px] font-semibold text-black dark:text-white">
+              这片海域尚未沉淀词汇
+            </p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+              可展开下方未探索词汇库任意点亮单字，或回到剧场开启本章互动话剧。
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveTab("map")}
+              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-full bg-[#007AFF]/12 px-4 text-[13px] font-semibold text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
+            >
+              前往剧场探索
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Layer 4: Unexplored Pool Collapsed by Default (Native iOS Disclosure Row) */}
+        <section className="lg-paper overflow-hidden rounded-[18px]">
+          <button
+            type="button"
+            aria-expanded={unexploredOpen}
+            onClick={() => setUnexploredOpen((v) => !v)}
+            className="flex min-h-[52px] w-full items-center justify-between px-4 py-3 text-left transition active:bg-black/[0.02] dark:active:bg-white/[0.03]"
+          >
+            <span className="text-[15px] font-medium text-black dark:text-white">
+              未探索词汇库
+            </span>
+            <div className="ios-num flex items-center gap-1.5 text-[14px] text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+              {chapterLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#007AFF]" />
+              ) : (
+                <span>{Math.max(0, topicGroups.total - topicGroups.learned)} 词</span>
+              )}
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-200 ${
+                  unexploredOpen ? "rotate-180" : ""
+                }`}
+              />
+            </div>
+          </button>
+
+          <AnimatePresence initial={false}>
+            {unexploredOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.22 }}
+                className="ios-hairline-t overflow-hidden"
+              >
+                <div className="p-4">
+                  {chapterLoading && visibleUnexplored.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-4 text-[13px] text-[rgba(60,60,67,0.58)]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#007AFF]" />
+                      正在载入本章词汇...
+                    </div>
+                  ) : visibleUnexplored.length > 0 ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        {visibleUnexplored.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => openNote(w, "topic")}
+                            className="flex items-center justify-between gap-2 rounded-[11px] bg-[rgba(118,118,128,0.08)] px-3 py-2.5 text-left transition active:scale-[0.98] dark:bg-[rgba(118,118,128,0.2)]"
+                          >
+                            <span className="font-editorial truncate text-[14px] font-semibold text-black dark:text-white">
+                              {w.lemma}
+                            </span>
+                            <span className="shrink-0 text-[12px] text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+                              {shortMeaning(w.coreMeaningZh, 4)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      {topicGroups.unexplored.length > unexploredLimit && (
+                        <button
+                          type="button"
+                          onClick={() => setUnexploredLimit((n) => n + UNEXPLORED_STEP)}
+                          className="mt-3 flex h-10 w-full items-center justify-center rounded-[12px] bg-[rgba(118,118,128,0.09)] text-[13px] font-medium text-[#007AFF] transition active:scale-[0.985] dark:bg-[rgba(118,118,128,0.22)] dark:text-[#0A84FF]"
+                        >
+                          展开更多（剩余 {topicGroups.unexplored.length - unexploredLimit} 词）
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <p className="py-2 text-center text-[13px] text-[rgba(60,60,67,0.52)]">
+                      本章所有词汇都已点亮沉淀！
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // SCREEN 1: KNOWLEDGE VAULT HOME (Apple Books / Notes / Health Hierarchy)
+  // =========================================================================
+  const masteredPct =
+    vaultStats.total > 0 ? Math.min(100, (vaultStats.mastered.length / vaultStats.total) * 100) : 0;
+  const learningPct =
+    vaultStats.total > 0 ? Math.min(100, (vaultStats.learning.length / vaultStats.total) * 100) : 0;
+  const weakPct =
+    vaultStats.total > 0 ? Math.min(100, (vaultStats.weak.length / vaultStats.total) * 100) : 0;
+
+  return (
+    <div className="space-y-6 px-5 pb-32 pt-5">
+      {/* 1. Apple Large Title Navigation Header + Collapsible iOS Search + Bookshelf Segmented Control */}
+      <header className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="ios-large-title text-black dark:text-white">词海</h1>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="检索词汇"
+              onClick={() => {
+                setSearchOpen((open) => {
+                  const next = !open;
+                  if (next) {
+                    window.setTimeout(() => searchInputRef.current?.focus(), 60);
+                  } else {
+                    setQuery("");
+                    setAddMsg(null);
+                  }
+                  return next;
+                });
+              }}
+              className={`lg-chrome flex h-9 w-9 items-center justify-center rounded-full transition active:scale-92 ${
+                searchOpen
+                  ? "text-[#007AFF] dark:text-[#0A84FF]"
+                  : "text-black dark:text-white"
+              }`}
+            >
+              <Search className="h-[17px] w-[17px] stroke-[2]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (activeFocusWord) openNote(activeFocusWord, "vault");
+              }}
+              className="lg-chrome inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold text-[#007AFF] transition active:scale-95 dark:text-[#0A84FF]"
+            >
+              <Orbit className="h-4 w-4 stroke-[2]" />
+              <span>星图</span>
             </button>
           </div>
         </div>
-      </div>
-    );
-  };
 
-  return (
-    <div className="px-4 pb-32 pt-5">
-      {/* 1. Dynamic "词汇海" Tidal Water-Level Knowledge Base Header */}
-      <VocabOceanHeader
-        book={effectiveBook}
-        viewMode={viewMode}
-        onChangeViewMode={setViewMode}
-        totalWords={oceanStats.total}
-        weakCount={oceanStats.weak}
-        learningCount={oceanStats.learning}
-        masteredCount={oceanStats.mastered}
-        activeFilter={filter}
-        onSelectFilter={(f) => {
-          setFilter(f);
-          if (viewMode === "constellation") setViewMode("catalog");
-        }}
-      />
+        {/* Collapsible Native iOS Search Bar */}
+        <AnimatePresence initial={false}>
+          {searchOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18 }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.45)]" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setAddMsg(null);
+                    }}
+                    placeholder="搜索已沉淀词，或输新英文词入库"
+                    className="h-10 w-full rounded-[12px] bg-[rgba(118,118,128,0.12)] pl-9 pr-3 text-[15px] text-black placeholder:text-[rgba(60,60,67,0.48)] focus:outline-none focus:ring-2 focus:ring-[#007AFF]/35 dark:bg-[rgba(118,118,128,0.28)] dark:text-white dark:placeholder:text-[rgba(235,235,245,0.45)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchOpen(false);
+                    setQuery("");
+                    setAddMsg(null);
+                  }}
+                  className="shrink-0 px-1 text-[15px] text-[#007AFF] dark:text-[#0A84FF]"
+                >
+                  取消
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-      {/* 2. Dual-Bookshelf Switcher */}
-      {hasDkShelf && (
-        <div className="mt-3.5 flex justify-center">
+        {/* Full-Width iOS Segmented Control for Bookshelf */}
+        {hasDkShelf && (
           <GlassSegmentedControl
             layoutId="lexicon-bookshelf-switch"
             size="md"
+            fullWidth
             value={effectiveBook}
             onChange={(book) => {
               setActiveBook(book);
-              setChapterFilter("all");
-              setFilter("all");
               setFocusWord(null);
               setFocusTrail([]);
-              setTransientSynonymMsg(null);
             }}
             options={[
               { value: "ielts_22", label: "雅思真经" },
               { value: "dk_10000", label: "DK 实景图解" }
             ]}
           />
-        </div>
-      )}
+        )}
+      </header>
 
-      {/* 3. Search & Chapter Select — 40px Apple row rhythm */}
-      <div className="mt-3.5 flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#86868B]" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setAddMsg(null);
-              if (viewMode === "constellation" && e.target.value.trim()) {
-                setViewMode("catalog");
-              }
-            }}
-            placeholder={
-              effectiveBook === "dk_10000" ? "搜英文或中文词" : "搜词 / 输新词入库"
-            }
-            className="lg-input h-10 w-full rounded-full pl-9 pr-3.5 text-sm placeholder:text-[#86868B]"
-          />
-        </div>
-        <div className="lg-input relative flex h-10 max-w-[144px] shrink-0 items-center gap-1.5 rounded-full px-3.5">
-          <span className="truncate text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-            {chapterFilter === "all"
-              ? effectiveBook === "dk_10000"
-                ? "全部海域"
-                : "全部海域"
-              : (() => {
-                  const idx = bookChapters.findIndex((c) => c.id === chapterFilter);
-                  const found = idx >= 0 ? bookChapters[idx] : undefined;
-                  if (!found) return "全部海域";
-                  return effectiveBook === "dk_10000"
-                    ? `${String(idx + 1).padStart(2, "0")} ${found.titleZh}`
-                    : `Ch.${String(found.order).padStart(2, "0")} ${found.titleZh}`;
-                })()}
-          </span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#86868B]" />
-          <select
-            aria-label="筛选章节"
-            value={chapterFilter}
-            onChange={(e) => setChapterFilter(e.target.value)}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-          >
-            <option value="all">全部海域</option>
-            {bookChapters.map((c, idx) => (
-              <option key={c.id} value={c.id}>
-                {effectiveBook === "dk_10000"
-                  ? `${String(idx + 1).padStart(2, "0")} ${c.titleZh} (${c.wordCount})`
-                  : `Ch.${String(c.order).padStart(2, "0")} ${c.titleZh} (${c.wordCount})`}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Direct Cloud Lookup-and-Add Banner */}
-      {canLookupNewWord && (
-        <div className="lg-paper mt-3 flex items-center justify-between gap-3 rounded-2xl p-3">
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-white">
-              收录新词「{trimmedQuery}」到云端词海
-            </div>
-            <div className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-              自动补全音标、释义、雅思考点与同义替换
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={addingWord}
-            onClick={() => void handleLookupAndAdd()}
-            className="lg-btn-primary inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
-          >
-            {addingWord ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Plus className="h-3.5 w-3.5" />
-            )}
-            检索入库
-          </button>
-        </div>
-      )}
-
-      {addMsg && (
-        <p className="mt-2.5 px-1 text-xs font-medium text-[#1B8A3A] dark:text-[#63E686]">
-          {addMsg}
-        </p>
-      )}
-
-      {/* ==================== VIEW MODE B: LOCAL 1-HOP CONSTELLATION GRAPH ==================== */}
-      {viewMode === "constellation" ? (
-        <div className="mt-3.5 space-y-3">
-          {activeFocusWord ? (
-            <>
-              <WordConstellationGraph
-                center={activeFocusWord}
-                nodes={constellationNodes}
-                trail={focusTrail}
-                loadingNodeLabel={loadingNodeLabel}
-                onSelectNode={handleSelectConstellationNode}
-                onStepBack={() => {
-                  const prev = focusTrail[focusTrail.length - 1];
-                  if (!prev) return;
-                  setFocusTrail((t) => t.slice(0, -1));
-                  setFocusWord(prev);
-                  setTransientSynonymMsg(null);
-                }}
-                onShuffle={handleShuffleFocus}
-                onSpeakCenter={() =>
-                  speechSynthesizer.speakWord(
-                    activeFocusWord.lemma,
-                    preferences.accent,
-                    preferences.speechRate,
-                    preferences.voiceGender,
-                    `lex:${activeFocusWord.id}`
-                  )
-                }
-              />
-
-              {/* Transient Gloss Card when user taps a synonym not yet in DB */}
-              {transientSynonymMsg && (
-                <div className="lg-paper flex items-center justify-between gap-3 rounded-2xl p-3.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-editorial text-[16px] font-bold text-[#1D1D1F] dark:text-white">
-                        {transientSynonymMsg.lemma}
-                      </span>
-                      <span className="text-[11px] text-[#86868B]">暂未入库</span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[#515154] dark:text-[#C7C7CC]">
-                      {transientSynonymMsg.zh || transientSynonymMsg.en || "可一键补全并收入词海"}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={addingWord}
-                    onClick={() => void handleLookupAndAdd(transientSynonymMsg.lemma)}
-                    className="lg-btn-primary inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {addingWord ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5" />
-                    )}
-                    收入词海
-                  </button>
-                </div>
-              )}
-
-              {/* Focus Word Knowledge Detail Card (with auto-loaded visual & backlinks) */}
-              {renderWordCard(activeFocusWord, {
-                expandedVisualDefault: true,
-                isFocusCard: true
-              })}
-            </>
-          ) : (
-            <div className="lg-paper rounded-[24px] p-8 text-center text-sm text-[#6E6E73] dark:text-[#98989D]">
-              正在加载词海星图节点...
+      {/* Instant Search Overlay Results (when search query is non-empty) */}
+      {searchOpen && trimmedQuery ? (
+        <section className="space-y-3">
+          {addMsg && (
+            <div className="rounded-[14px] bg-[#007AFF]/10 px-3.5 py-2.5 text-[13px] font-medium text-[#0066CC] dark:bg-[#0A84FF]/18 dark:text-[#64B5FF]">
+              {addMsg}
             </div>
           )}
-        </div>
-      ) : (
-        /* ==================== VIEW MODE A: STRUCTURED KNOWLEDGE CATALOG ==================== */
-        <>
-          {/* Horizontal Knowledge-Ocean Topic Shelves (Islands) when browsing freely */}
-          {!trimmedQuery && (
-            <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setChapterFilter("all")}
-                className={`shrink-0 rounded-2xl border px-3 py-2 text-left transition active:scale-95 ${
-                  chapterFilter === "all"
-                    ? "border-[#007AFF]/40 bg-[#007AFF]/[0.09] dark:border-[#0A84FF]/50 dark:bg-[#0A84FF]/[0.18]"
-                    : "border-black/[0.06] bg-white/85 dark:border-white/[0.08] dark:bg-[#1C1C1E]"
-                }`}
-              >
-                <div className="text-[11.5px] font-semibold text-[#1D1D1F] dark:text-white">
-                  全部海域
-                </div>
-                <div className="mt-0.5 font-mono text-[10px] text-[#86868B] dark:text-[#98989D]">
-                  {oceanStats.total.toLocaleString()} 词
-                </div>
-              </button>
 
-              {bookChapters.map((ch, idx) => {
-                const active = chapterFilter === ch.id;
-                const code =
-                  effectiveBook === "dk_10000"
-                    ? `${String(idx + 1).padStart(2, "0")}`
-                    : `Ch.${String(ch.order).padStart(2, "0")}`;
+          {canLookupNewWord && (
+            <button
+              type="button"
+              disabled={addingWord}
+              onClick={() => void handleLookupAndAdd()}
+              className="lg-paper flex w-full items-center justify-between gap-3 rounded-[18px] px-4 py-3.5 text-left transition active:scale-[0.985]"
+            >
+              <div className="min-w-0">
+                <div className="text-[15px] font-semibold text-[#007AFF] dark:text-[#0A84FF]">
+                  云端检索并收录「{trimmedQuery}」
+                </div>
+                <div className="mt-0.5 text-[12px] text-[rgba(60,60,67,0.58)] dark:text-[rgba(235,235,245,0.52)]">
+                  自动生成音标、释义与同义词，永久沉淀进词海
+                </div>
+              </div>
+              {addingWord ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#007AFF]" />
+              ) : (
+                <Plus className="h-5 w-5 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+              )}
+            </button>
+          )}
+
+          {searchLoading ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[rgba(60,60,67,0.58)]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#007AFF]" />
+              正在检索词海...
+            </div>
+          ) : searchResults.length > 0 ? (
+            <div className="lg-paper overflow-hidden rounded-[20px]">
+              {searchResults.map((w, idx) => {
+                const status: MasteryStatus = progressMap[w.id]?.status ?? "new";
+                const dotCls =
+                  status === "mastered"
+                    ? "bg-[#34C759]"
+                    : status === "learning"
+                      ? "bg-[#FF3B30]"
+                      : status === "review"
+                        ? "bg-[#007AFF]"
+                        : "bg-[rgba(60,60,67,0.22)] dark:bg-white/20";
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => openNote(w, "vault")}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition active:bg-black/[0.03] dark:active:bg-white/[0.04] ${
+                      idx < searchResults.length - 1 ? "ios-hairline-b" : ""
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${dotCls}`} />
+                      <div className="min-w-0">
+                        <div className="font-editorial truncate text-[16px] font-bold text-black dark:text-white">
+                          {w.lemma}
+                        </div>
+                        <div className="truncate text-[13px] text-[rgba(60,60,67,0.62)] dark:text-[rgba(235,235,245,0.58)]">
+                          {w.pos} {w.coreMeaningZh}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[rgba(60,60,67,0.34)] dark:text-[rgba(235,235,245,0.32)]" />
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="lg-paper rounded-[20px] px-5 py-8 text-center text-[13px] text-[rgba(60,60,67,0.58)] dark:text-[rgba(235,235,245,0.54)]">
+              未找到匹配词条，可输入英文原词直接云端收录。
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
+          {/* 2. Apple Health / iCloud Quiet Tidal Asset Card */}
+          <section className="lg-paper relative overflow-hidden rounded-[24px] p-5">
+            {/* Whisper-Thin Animated Tide Silhouette */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] overflow-hidden">
+              <div className="ocean-wave-back absolute inset-x-0 top-1 h-full w-[200%] text-[#007AFF]/[0.055] dark:text-[#0A84FF]/[0.1]">
+                <svg viewBox="0 0 800 100" preserveAspectRatio="none" className="h-full w-full">
+                  <path
+                    d="M0,34 C140,12 260,56 400,34 C540,12 660,56 800,34 L800,100 L0,100 Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </div>
+              <div className="ocean-wave-front absolute inset-x-0 top-3 h-full w-[200%] text-[#007AFF]/[0.08] dark:text-[#0A84FF]/[0.14]">
+                <svg viewBox="0 0 800 100" preserveAspectRatio="none" className="h-full w-full">
+                  <path
+                    d="M0,40 C160,60 320,16 480,40 C640,60 720,24 800,40 L800,100 L0,100 Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </div>
+            </div>
+
+            <div className="relative z-10">
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => openCollection("all")}
+                  className="text-left transition active:opacity-70"
+                >
+                  <div className="text-[13px] font-medium text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                    已沉淀词汇资产
+                  </div>
+                  <div className="ios-num mt-1.5 flex items-baseline gap-1.5">
+                    <span className="text-[32px] font-bold leading-none tracking-[-0.03em] text-black dark:text-white">
+                      {vaultStats.captured.length}
+                    </span>
+                    <span className="text-[15px] text-[rgba(60,60,67,0.42)] dark:text-[rgba(235,235,245,0.38)]">
+                      / {vaultStats.total.toLocaleString()} 词
+                    </span>
+                  </div>
+                </button>
+
+                {/* Apple Health–style Clean Inline Status Legend */}
+                <div className="ios-num flex flex-col items-end gap-1.5 pt-0.5 text-[13px]">
+                  <button
+                    type="button"
+                    onClick={() => openCollection("weak")}
+                    className="flex items-center gap-1.5 transition active:opacity-60"
+                  >
+                    <span className="h-[7px] w-[7px] rounded-full bg-[#FF3B30] dark:bg-[#FF453A]" />
+                    <span className="text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      待巩固
+                    </span>
+                    <span className="font-semibold text-black dark:text-white">
+                      {vaultStats.weak.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCollection("mastered")}
+                    className="flex items-center gap-1.5 transition active:opacity-60"
+                  >
+                    <span className="h-[7px] w-[7px] rounded-full bg-[#34C759] dark:bg-[#30D158]" />
+                    <span className="text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                      已掌握
+                    </span>
+                    <span className="font-semibold text-black dark:text-white">
+                      {vaultStats.mastered.length}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Apple Storage–style Hairline Multi-Segment Progress Bar */}
+              <div className="mt-4 flex h-[4px] w-full gap-[2px] overflow-hidden rounded-full bg-[rgba(118,118,128,0.12)] dark:bg-[rgba(118,118,128,0.28)]">
+                {masteredPct > 0 && (
+                  <div
+                    className="h-full rounded-full bg-[#34C759] dark:bg-[#30D158]"
+                    style={{ width: `${Math.max(4, masteredPct)}%` }}
+                  />
+                )}
+                {learningPct > 0 && (
+                  <div
+                    className="h-full rounded-full bg-[#007AFF] dark:bg-[#0A84FF]"
+                    style={{ width: `${Math.max(4, learningPct)}%` }}
+                  />
+                )}
+                {weakPct > 0 && (
+                  <div
+                    className="h-full rounded-full bg-[#FF3B30] dark:bg-[#FF453A]"
+                    style={{ width: `${Math.max(4, weakPct)}%` }}
+                  />
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Recent Captures Horizontal Peek Rail (Apple Journal / Books) */}
+          {recentRailWords.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-baseline justify-between px-0.5">
+                <h2 className="ios-section-title text-black dark:text-white">
+                  {vaultStats.captured.length > 0 ? "最近沉淀" : "精选启航词"}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => openCollection("all")}
+                  className="inline-flex items-center gap-0.5 text-[15px] text-[#007AFF] transition active:opacity-60 dark:text-[#0A84FF]"
+                >
+                  <span>全部</span>
+                  <ChevronRight className="h-4 w-4 stroke-[2.2]" />
+                </button>
+              </div>
+
+              <div className="no-scrollbar -mx-5 flex gap-3 overflow-x-auto px-5 pb-1">
+                {recentRailWords.map((w) => {
+                  const p = progressMap[w.id];
+                  const isWeak =
+                    p && (p.manualOverride === "hard" || p.status === "learning" || p.dueAt <= now);
+                  const isMastered = p?.status === "mastered";
+                  const dotCls = isMastered
+                    ? "bg-[#34C759] dark:bg-[#30D158]"
+                    : isWeak
+                      ? "bg-[#FF3B30] dark:bg-[#FF453A]"
+                      : p && p.status !== "new"
+                        ? "bg-[#007AFF] dark:bg-[#0A84FF]"
+                        : "bg-[rgba(60,60,67,0.25)] dark:bg-white/25";
+                  const firstEp = backlinkIndex[w.id]?.[0];
+                  const sourceLabel = firstEp
+                    ? primaryEpisodeTitle(firstEp.episodeTitle)
+                    : isMastered
+                      ? "已掌握"
+                      : w.chapterId.startsWith("dk")
+                        ? "DK 实景"
+                        : `Band ${w.bandLevel.toFixed(1)}`;
+
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => openNote(w, "vault")}
+                      className="lg-paper w-[150px] shrink-0 rounded-[20px] p-4 text-left transition active:scale-[0.975]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${dotCls}`} />
+                        <span className="truncate text-[12px] text-[rgba(60,60,67,0.45)] dark:text-[rgba(235,235,245,0.42)]">
+                          {sourceLabel}
+                        </span>
+                      </div>
+                      <div className="font-editorial mt-3 truncate text-[19px] font-bold leading-tight tracking-[-0.01em] text-black dark:text-white">
+                        {w.lemma}
+                      </div>
+                      <div className="mt-1 truncate text-[13px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                        {w.pos} {w.coreMeaningZh}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 4. 2-Column Knowledge Folders Grid (Apple Reminders / Notes Smart Cards) */}
+          <section className="space-y-3">
+            <div className="flex items-baseline justify-between px-0.5">
+              <h2 className="ios-section-title text-black dark:text-white">
+                {effectiveBook === "dk_10000" ? "实景主题海域" : "知识海域"}
+              </h2>
+              <span className="ios-num text-[13px] text-[rgba(60,60,67,0.45)] dark:text-[rgba(235,235,245,0.42)]">
+                {bookChapters.length} 个专题
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {orderedFolders.map(({ ch, idx, learnedCount, epCount, total }) => {
+                const Icon = TOPIC_ICONS[idx % TOPIC_ICONS.length];
+                const isActive = learnedCount > 0 || epCount > 0;
+                const tint = isActive
+                  ? TOPIC_TINTS[idx % TOPIC_TINTS.length]
+                  : "bg-[rgba(118,118,128,0.08)] text-[rgba(60,60,67,0.42)] dark:bg-[rgba(118,118,128,0.2)] dark:text-[rgba(235,235,245,0.38)]";
+                const pct = total > 0 ? Math.min(100, Math.round((learnedCount / total) * 100)) : 0;
+                const subtitle =
+                  epCount > 0
+                    ? `${epCount} 幕剧关联`
+                    : learnedCount > 0
+                      ? `已沉淀 ${learnedCount} 词`
+                      : "待探索水域";
+
                 return (
                   <button
                     key={ch.id}
                     type="button"
-                    onClick={() => setChapterFilter(active ? "all" : ch.id)}
-                    className={`shrink-0 rounded-2xl border px-3 py-2 text-left transition active:scale-95 ${
-                      active
-                        ? "border-[#007AFF]/45 bg-[#007AFF]/[0.1] dark:border-[#0A84FF]/50 dark:bg-[#0A84FF]/[0.2]"
-                        : "border-black/[0.06] bg-white/85 hover:border-[#007AFF]/25 dark:border-white/[0.08] dark:bg-[#1C1C1E]"
-                    }`}
+                    onClick={() => openTopic(ch.id)}
+                    className="lg-paper rounded-[22px] p-4 text-left transition active:scale-[0.975]"
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-                        {code}
-                      </span>
-                      <span className="text-[11.5px] font-semibold text-[#1D1D1F] dark:text-white">
-                        {ch.titleZh}
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] ${tint}`}
+                      >
+                        <Icon className="h-[17px] w-[17px] stroke-[1.9]" />
+                      </div>
+                      <span className="ios-num text-[13px] font-semibold text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                        {learnedCount}
+                        <span className="font-normal text-[rgba(60,60,67,0.38)] dark:text-[rgba(235,235,245,0.36)]">
+                          /{total}
+                        </span>
                       </span>
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-[#86868B] dark:text-[#98989D]">
-                      {ch.wordCount} 词
+
+                    <div
+                      className={`mt-3.5 truncate text-[16px] font-semibold tracking-[-0.015em] ${
+                        isActive
+                          ? "text-black dark:text-white"
+                          : "text-[rgba(60,60,67,0.72)] dark:text-[rgba(235,235,245,0.66)]"
+                      }`}
+                    >
+                      {ch.titleZh}
+                    </div>
+                    <div className="mt-0.5 truncate text-[12px] text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+                      {subtitle}
+                    </div>
+
+                    <div className="mt-3 h-[3px] w-full overflow-hidden rounded-full bg-[rgba(118,118,128,0.1)] dark:bg-[rgba(118,118,128,0.22)]">
+                      {learnedCount > 0 && (
+                        <div
+                          className="h-full rounded-full bg-[#007AFF] dark:bg-[#0A84FF]"
+                          style={{ width: `${Math.max(8, pct)}%` }}
+                        />
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
-          )}
-
-          {/* Filter Pills */}
-          <div className="no-scrollbar mt-2.5 flex gap-2 overflow-x-auto pb-1">
-            {(
-              [
-                ["all", "全部"],
-                ["weak", "浅海待捞"],
-                ["learning", "洋流在学"],
-                ["mastered", "深海珍珠"],
-                ["new", "未探索"]
-              ] as Array<[OceanDepthFilter, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilter(key)}
-                className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-medium transition ${
-                  filter === key
-                    ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-[#1D1D1F]"
-                    : "bg-black/[0.05] text-[#515154] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-[#AEAEB2]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Knowledge Cards List */}
-          <div className="mt-3.5 space-y-2.5">
-            {remoteLoading ? (
-              <div className="lg-paper flex items-center justify-center gap-2 rounded-[24px] p-8 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                <Loader2 className="h-4 w-4 animate-spin text-[#007AFF]" />
-                正在检索词海...
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="lg-paper rounded-[24px] p-8 text-center text-sm text-[#6E6E73] dark:text-[#98989D]">
-                {canLookupNewWord
-                  ? "点击上方「检索入库」即可自动补全并收录该词！"
-                  : "当前筛选条件下暂无词条，换个关键词或去剧场点亮更多词卡吧！"}
-              </div>
-            ) : (
-              <>
-                {filtered.map((word) => renderWordCard(word))}
-
-                {cloudOnline && hasMore && (filter === "all" || filter === "new") && (
-                  <button
-                    type="button"
-                    disabled={loadingMore}
-                    onClick={() => void handleLoadMore()}
-                    className="lg-paper flex h-11 w-full items-center justify-center gap-2 rounded-full text-xs font-semibold text-[#007AFF] transition active:scale-[0.99] disabled:opacity-60 dark:text-[#64B5FF]"
-                  >
-                    {loadingMore ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        正在潜入更深水域...
-                      </>
-                    ) : (
-                      "加载更多词条"
-                    )}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          </section>
         </>
       )}
     </div>

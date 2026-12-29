@@ -13,12 +13,12 @@ interface GlassSegmentedControlProps<T extends string> {
   layoutId: string;
   size?: "sm" | "md";
   overMedia?: boolean;
+  fullWidth?: boolean;
 }
 
 /**
- * Apple Liquid Glass Segmented Control (inspired by GlassTabs):
- * Resting active indicator is crisp opaque white (light) / elevated charcoal (dark)
- * with spring lens transition so reading interfaces stay calm at rest.
+ * Authentic Apple HIG Segmented Control (iOS 18 / iOS 26):
+ * Crisp rounded track with elevated sliding thumb; keeps pill shape when floating over media.
  */
 export function GlassSegmentedControl<T extends string>({
   options,
@@ -26,17 +26,27 @@ export function GlassSegmentedControl<T extends string>({
   onChange,
   layoutId,
   size = "sm",
-  overMedia = false
+  overMedia = false,
+  fullWidth = false
 }: GlassSegmentedControlProps<T>) {
-  const heightCls = size === "md" ? "h-10 text-xs" : "h-8 text-xs";
+  const heightCls = size === "md" ? "h-8 text-[13px]" : "h-7 text-[12.5px]";
+  const outerRadius = overMedia ? "rounded-full p-0.5" : "rounded-[10px] p-[2.5px]";
+  const thumbRadius = overMedia ? "rounded-full" : "rounded-[8px]";
 
   return (
     <div
-      className={`relative inline-flex items-center rounded-full p-0.5 ${
+      className={`relative items-center ${
+        fullWidth ? "grid w-full" : "inline-flex"
+      } ${outerRadius} ${
         overMedia
           ? "lg-over-media"
-          : "bg-black/[0.06] dark:bg-white/[0.1]"
+          : "bg-[rgba(118,118,128,0.12)] dark:bg-[rgba(118,118,128,0.28)]"
       }`}
+      style={
+        fullWidth
+          ? { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }
+          : undefined
+      }
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -48,19 +58,19 @@ export function GlassSegmentedControl<T extends string>({
               e.stopPropagation();
               onChange(opt.value);
             }}
-            className={`relative z-10 inline-flex items-center justify-center whitespace-nowrap rounded-full px-3 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]/40 ${heightCls} ${
+            className={`relative z-10 inline-flex items-center justify-center whitespace-nowrap px-3 font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]/40 ${thumbRadius} ${heightCls} ${
               active
-                ? "text-[#1D1D1F] dark:text-white"
+                ? "text-black dark:text-white"
                 : overMedia
-                  ? "text-[#1D1D1F]/75 hover:text-[#1D1D1F] dark:text-white/80 dark:hover:text-white"
-                  : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                  ? "text-black/70 hover:text-black dark:text-white/80 dark:hover:text-white"
+                  : "text-[rgba(60,60,67,0.68)] hover:text-black dark:text-[rgba(235,235,245,0.66)] dark:hover:text-white"
             }`}
           >
             {active && (
               <motion.span
                 layoutId={layoutId}
                 transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                className="absolute inset-0 -z-10 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12),0_1px_1px_rgba(0,0,0,0.06)] dark:bg-[#3A3A3C] dark:shadow-[0_1px_4px_rgba(0,0,0,0.4)]"
+                className={`absolute inset-0 -z-10 ${thumbRadius} bg-white shadow-[0_1px_3px_rgba(0,0,0,0.1),0_1px_1px_rgba(0,0,0,0.05)] dark:bg-[#3A3A3C] dark:shadow-[0_1px_4px_rgba(0,0,0,0.45)]`}
               />
             )}
             {opt.label}

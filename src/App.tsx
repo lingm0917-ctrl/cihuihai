@@ -93,7 +93,7 @@ export function App() {
       document.documentElement.classList.toggle("dark", isDark);
       const themeMeta = document.querySelector('meta[name="theme-color"]');
       if (themeMeta) {
-        themeMeta.setAttribute("content", isDark ? "#141416" : "#F5F5F7");
+        themeMeta.setAttribute("content", isDark ? "#000000" : "#F2F2F7");
       }
       syncNativeStatusBar(isDark);
     };
@@ -112,9 +112,9 @@ export function App() {
   ).length;
 
   return (
-    <div className="min-h-dvh w-full bg-[#ECECEF] text-[#1D1D1F] transition-colors duration-200 dark:bg-[#0B0B0D] dark:text-[#F5F5F7]">
+    <div className="min-h-dvh w-full bg-[#E5E5EA] text-black transition-colors duration-200 dark:bg-black dark:text-white">
       {/* Mobile-first Apple studio shell centered gracefully on desktop screens */}
-      <div className="relative mx-auto min-h-dvh w-full max-w-[460px] bg-[#F5F5F7] shadow-[0_24px_80px_rgba(0,0,0,0.08)] transition-colors duration-200 dark:bg-[#141416] dark:shadow-[0_24px_80px_rgba(0,0,0,0.6)] sm:border-x sm:border-black/[0.06] dark:sm:border-white/[0.07]">
+      <div className="relative mx-auto min-h-dvh w-full max-w-[460px] bg-[#F2F2F7] shadow-[0_24px_80px_rgba(0,0,0,0.08)] transition-colors duration-200 dark:bg-black dark:shadow-[0_24px_80px_rgba(0,0,0,0.7)] sm:border-x sm:border-black/[0.06] dark:sm:border-white/[0.08]">
         <AppErrorBoundary
           onReset={() => {
             exitStage();

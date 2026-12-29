@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Clock,
   Cloud,
   Flame,
@@ -110,7 +111,6 @@ export function MapPage() {
     const shelfEpisodes = allEpisodes.filter((ep) => shelfChapterIds.has(ep.chapterId));
     if (!shelfEpisodes.length) return null;
 
-    // Prefer an uncompleted AI episode, then an uncompleted builtin episode, then the latest episode
     const uncompletedAi = shelfEpisodes.find(
       (ep) => ep.source === "ai" && !stats.completedEpisodeIds.includes(ep.id)
     );
@@ -186,66 +186,40 @@ export function MapPage() {
   );
 
   return (
-    <div className="px-4 pb-32 pt-6">
-      {/* 1. Clean Single-Row Apple Top Bar */}
-      <header className="flex items-center justify-between gap-2">
-        <h1 className="font-editorial text-[26px] font-bold leading-none tracking-tight text-[#1D1D1F] dark:text-white">
-          词汇海
-        </h1>
+    <div className="space-y-6 px-5 pb-32 pt-5">
+      {/* 1. Apple Large Title Navigation Header + Bookshelf Segmented Control */}
+      <header className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="ios-large-title text-black dark:text-white">剧场</h1>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full bg-black/[0.05] px-2.5 text-xs font-semibold text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]">
-            <Flame className="h-3.5 w-3.5 text-[#FF9500]" />
-            {stats.streakDays}d
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="lg-chrome ios-num inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold text-black dark:text-white">
+              <Flame className="h-3.5 w-3.5 text-[#FF9500]" />
+              {stats.streakDays}d
+            </div>
+            {cloudOnline && (
+              <button
+                type="button"
+                onClick={() => (cloudUser ? setActiveTab("settings") : setAuthModalOpen(true))}
+                className={`lg-chrome inline-flex h-9 max-w-[104px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition active:scale-95 ${
+                  cloudUser
+                    ? "text-[#28A745] dark:text-[#30D158]"
+                    : "text-[#007AFF] dark:text-[#0A84FF]"
+                }`}
+              >
+                <Cloud className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{cloudUser ? cloudUser.username : "登录"}</span>
+              </button>
+            )}
           </div>
-          {cloudOnline && (
-            <button
-              type="button"
-              onClick={() => (cloudUser ? setActiveTab("settings") : setAuthModalOpen(true))}
-              className={`inline-flex h-8 max-w-[96px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold transition active:scale-95 ${
-                cloudUser
-                  ? "bg-[#34C759]/14 text-[#1B8A3A] dark:bg-[#30D158]/20 dark:text-[#63E686]"
-                  : "bg-[#007AFF]/[0.1] text-[#0066CC] hover:bg-[#007AFF]/[0.16] dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
-              }`}
-            >
-              <Cloud className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{cloudUser ? cloudUser.username : "登录"}</span>
-            </button>
-          )}
         </div>
-      </header>
 
-      {/* 2. Quiet Slim Daily Goal Pill Bar */}
-      <section className="mt-4 flex items-center gap-3 rounded-2xl bg-black/[0.035] px-3.5 py-2.5 dark:bg-white/[0.06]">
-        <div className="flex shrink-0 items-center gap-1.5 text-xs">
-          <span className="font-medium text-[#515154] dark:text-[#D1D1D6]">
-            今日 {stats.dailyWordsReviewed}/{stats.dailyGoalWords} 词
-          </span>
-          {dailyReached && (
-            <span className="rounded-full bg-[#34C759]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#1B8A3A] dark:text-[#63E686]">
-              达标
-            </span>
-          )}
-        </div>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.12]">
-          <div
-            className={`h-full rounded-full transition-all duration-500 ${
-              dailyReached ? "bg-[#34C759]" : "bg-[#007AFF] dark:bg-[#0A84FF]"
-            }`}
-            style={{ width: `${Math.max(6, dailyPct)}%` }}
-          />
-        </div>
-        <span className="shrink-0 font-mono text-[11px] font-semibold text-[#86868B] dark:text-[#98989D]">
-          L{level}
-        </span>
-      </section>
-
-      {/* 3. Dual-Bookshelf Liquid Glass Segmented Switcher */}
-      {hasDkShelf && (
-        <div className="mt-4 flex justify-center">
+        {/* Full-Width iOS Segmented Control */}
+        {hasDkShelf && (
           <GlassSegmentedControl
             layoutId="map-bookshelf-switch"
             size="md"
+            fullWidth
             value={effectiveBook}
             onChange={(book) => {
               setActiveBook(book);
@@ -256,68 +230,100 @@ export function MapPage() {
               { value: "dk_10000", label: `DK 图解 · ${dkChapters.length}主题` }
             ]}
           />
-        </div>
-      )}
+        )}
+      </header>
 
-      {/* 4. Lightweight 1-Row "Continue Reading" Quick Strip */}
-      {continueEntry ? (
-        <section className="lg-paper mt-4 flex items-center justify-between gap-3 rounded-[22px] px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-              <span>继续阅读</span>
-              <span className="text-black/20 dark:text-white/20">·</span>
-              <span className="truncate font-medium text-[#6E6E73] dark:text-[#98989D]">
-                {formatChapterCode(continueEntry.chapter.order, 0)} {continueEntry.chapter.titleZh}
+      {/* 2. Quiet Apple Health–style Daily Progress + Continue Reading Stack */}
+      <section className="space-y-3">
+        {/* Slim Daily Goal Strip */}
+        <div className="lg-paper flex items-center gap-3 rounded-[18px] px-4 py-3">
+          <div className="ios-num flex shrink-0 items-center gap-2 text-[13px]">
+            <span className="font-medium text-[rgba(60,60,67,0.72)] dark:text-[rgba(235,235,245,0.7)]">
+              今日 {stats.dailyWordsReviewed}/{stats.dailyGoalWords} 词
+            </span>
+            {dailyReached && (
+              <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#28A745] dark:text-[#30D158]">
+                <span className="h-[6px] w-[6px] rounded-full bg-current" />
+                达标
               </span>
-            </div>
-            <div className="font-editorial mt-0.5 truncate text-[16px] font-bold text-[#1D1D1F] dark:text-white">
-              {primaryEpisodeTitle(continueEntry.episode.title)}
-            </div>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => launchEpisode(continueEntry.episode)}
-            className="lg-btn-primary inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
-          >
-            <Play className="h-3 w-3 fill-white" />
-            继续
-          </button>
-        </section>
-      ) : (
-        <section className="lg-paper mt-4 flex items-center justify-between gap-3 rounded-[22px] px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
-              DK 实景图解剧场 · 14 主题
-            </div>
-            <div className="mt-0.5 truncate text-xs text-[#6E6E73] dark:text-[#98989D]">
-              任选下方生活场景展开，即可按图刷词或一键 AI 编排生活剧
-            </div>
+          <div className="h-[4px] flex-1 overflow-hidden rounded-full bg-[rgba(118,118,128,0.12)] dark:bg-[rgba(118,118,128,0.28)]">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                dailyReached
+                  ? "bg-[#34C759] dark:bg-[#30D158]"
+                  : "bg-[#007AFF] dark:bg-[#0A84FF]"
+              }`}
+              style={{ width: `${Math.max(6, dailyPct)}%` }}
+            />
           </div>
-          <button
-            type="button"
-            onClick={() => openLexiconForChapter("dk_10000", "all")}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#007AFF]/[0.1] px-3 text-xs font-semibold text-[#0066CC] transition active:scale-95 dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
-          >
-            <Waves className="h-3.5 w-3.5" />
-            进词海
-          </button>
-        </section>
-      )}
-
-      {/* 5. Unified Chapter Modules (Season -> Episodes Nested Architecture) */}
-      <section className="mt-5">
-        <div className="mb-2.5 flex items-center justify-between px-0.5">
-          <h2 className="text-[12.5px] font-semibold tracking-tight text-[#6E6E73] dark:text-[#98989D]">
-            {effectiveBook === "dk_10000"
-              ? `生活场景章节 (${currentChapters.length})`
-              : `真经主题章节 (${currentChapters.length})`}
-          </h2>
-          <span className="text-[11px] text-[#86868B] dark:text-[#8E8E93]">
-            {totalShelfEpisodes > 0 ? `已收录 ${totalShelfEpisodes} 幕剧集 · 点章节展开` : "点章节展开开演"}
+          <span className="ios-num shrink-0 text-[12px] font-semibold text-[rgba(60,60,67,0.45)] dark:text-[rgba(235,235,245,0.42)]">
+            L{level}
           </span>
         </div>
 
-        <div className="space-y-2.5">
+        {/* Lightweight 1-Row "Continue Reading" Quick Strip */}
+        {continueEntry ? (
+          <div className="lg-paper flex items-center justify-between gap-3 rounded-[22px] p-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#007AFF] dark:text-[#0A84FF]">
+                <span>继续阅读</span>
+                <span className="opacity-30">·</span>
+                <span className="truncate font-medium text-[rgba(60,60,67,0.58)] dark:text-[rgba(235,235,245,0.54)]">
+                  {formatChapterCode(continueEntry.chapter.order, 0)}{" "}
+                  {continueEntry.chapter.titleZh}
+                </span>
+              </div>
+              <div className="mt-1 truncate text-[17px] font-semibold tracking-[-0.015em] text-black dark:text-white">
+                {primaryEpisodeTitle(continueEntry.episode.title)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => launchEpisode(continueEntry.episode)}
+              className="lg-btn-primary inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold"
+            >
+              <Play className="h-3.5 w-3.5 fill-white" />
+              继续
+            </button>
+          </div>
+        ) : (
+          <div className="lg-paper flex items-center justify-between gap-3 rounded-[22px] p-4">
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold text-[#007AFF] dark:text-[#0A84FF]">
+                DK 实景图解书架
+              </div>
+              <div className="mt-1 text-[14px] text-[rgba(60,60,67,0.68)] dark:text-[rgba(235,235,245,0.66)]">
+                展开任意生活场景，AI 编排专属实景话剧
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab("lexicon")}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF]/12 px-3.5 text-[13px] font-semibold text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
+            >
+              <Waves className="h-3.5 w-3.5" />
+              进词海
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Unified Chapter Modules (Season -> Episodes Nested Architecture) */}
+      <section className="space-y-3">
+        <div className="flex items-baseline justify-between px-0.5">
+          <h2 className="ios-section-title text-black dark:text-white">
+            {effectiveBook === "dk_10000" ? "生活场景章节" : "真经主题章节"}
+          </h2>
+          <span className="ios-num text-[13px] text-[rgba(60,60,67,0.48)] dark:text-[rgba(235,235,245,0.44)]">
+            {totalShelfEpisodes > 0
+              ? `${totalShelfEpisodes} 幕剧集`
+              : `${currentChapters.length} 个章节`}
+          </span>
+        </div>
+
+        <div className="space-y-3">
           {orderedChapters.map((chapter, idx) => {
             const chapterEps = episodesByChapter[chapter.id] ?? [];
             const cStats = getChapterStats(chapter.id, chapter.wordCount);
@@ -328,7 +334,7 @@ export function MapPage() {
             return (
               <div
                 key={chapter.id}
-                className={`lg-paper overflow-hidden rounded-[24px] transition-shadow ${
+                className={`lg-paper overflow-hidden rounded-[22px] transition-shadow ${
                   isOpen ? "ring-1 ring-[#007AFF]/20 dark:ring-[#0A84FF]/28" : ""
                 }`}
               >
@@ -337,52 +343,50 @@ export function MapPage() {
                   type="button"
                   aria-expanded={isOpen}
                   onClick={() => setExpandedChapterId(isOpen ? null : chapter.id)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.03]"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.03]"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[11px] font-semibold text-[#007AFF] dark:text-[#64B5FF]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="ios-num text-[12px] font-semibold text-[#007AFF] dark:text-[#0A84FF]">
                         {code}
                       </span>
-                      <span className="truncate text-[16px] font-semibold text-[#1D1D1F] dark:text-white">
+                      <span className="truncate text-[17px] font-semibold tracking-[-0.015em] text-black dark:text-white">
                         {chapter.titleZh}
                       </span>
-                      {chapterEps.length > 0 ? (
-                        <span className="rounded-full bg-[#007AFF]/[0.09] px-2 py-0.5 text-[10px] font-semibold text-[#0066CC] dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]">
-                          {chapterEps.length} 幕{aiCount > 0 ? ` · 含 ${aiCount} 定制` : ""}
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[10px] font-medium text-[#86868B] dark:bg-white/[0.08] dark:text-[#98989D]">
-                          待开幕
+                      {chapterEps.length > 0 && (
+                        <span className="ios-num text-[12px] font-medium text-[rgba(60,60,67,0.52)] dark:text-[rgba(235,235,245,0.48)]">
+                          · {chapterEps.length} 幕{aiCount > 0 ? ` (${aiCount} AI)` : ""}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1 flex items-center gap-2 text-[11.5px] text-[#6E6E73] dark:text-[#98989D]">
-                      <span className="truncate">{chapter.titleEn}</span>
-                      <span className="text-black/15 dark:text-white/15">·</span>
-                      <span className="shrink-0 font-mono text-[11px]">
+                    <div className="mt-1 flex items-center gap-2 text-[13px] text-[rgba(60,60,67,0.58)] dark:text-[rgba(235,235,245,0.54)]">
+                      <span className="font-editorial truncate italic">{chapter.titleEn}</span>
+                      <span className="opacity-30">·</span>
+                      <span className="ios-num shrink-0 text-[12px]">
                         {cStats.learned > 0
                           ? `已学 ${cStats.learned}/${cStats.total}`
-                          : `共 ${cStats.total} 词`}
+                          : `${cStats.total} 词`}
                       </span>
                     </div>
 
                     {cStats.learned > 0 && (
-                      <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.1]">
+                      <div className="mt-2.5 h-[3px] w-full overflow-hidden rounded-full bg-[rgba(118,118,128,0.12)] dark:bg-[rgba(118,118,128,0.25)]">
                         <div
                           className={`h-full rounded-full ${
-                            cStats.isMastered ? "bg-[#34C759]" : "bg-[#007AFF] dark:bg-[#0A84FF]"
+                            cStats.isMastered
+                              ? "bg-[#34C759] dark:bg-[#30D158]"
+                              : "bg-[#007AFF] dark:bg-[#0A84FF]"
                           }`}
-                          style={{ width: `${Math.max(5, cStats.percent)}%` }}
+                          style={{ width: `${Math.max(6, cStats.percent)}%` }}
                         />
                       </div>
                     )}
                   </div>
 
                   <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/[0.04] text-[#86868B] transition-transform duration-200 dark:bg-white/[0.08] dark:text-[#98989D] ${
-                      isOpen ? "rotate-180 text-[#007AFF] dark:text-[#64B5FF]" : ""
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[rgba(118,118,128,0.1)] text-[rgba(60,60,67,0.58)] transition-transform duration-200 dark:bg-[rgba(118,118,128,0.24)] dark:text-[rgba(235,235,245,0.58)] ${
+                      isOpen ? "rotate-180 text-[#007AFF] dark:text-[#0A84FF]" : ""
                     }`}
                   >
                     <ChevronDown className="h-4 w-4" />
@@ -397,9 +401,9 @@ export function MapPage() {
                       animate={{ height: "auto", opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
                       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden border-t border-black/[0.055] bg-[#F8F9FB]/85 dark:border-white/[0.07] dark:bg-white/[0.025]"
+                      className="ios-hairline-t overflow-hidden bg-[#F7F7FA]/90 dark:bg-white/[0.025]"
                     >
-                      <div className="space-y-2 p-3">
+                      <div className="space-y-2.5 p-3.5">
                         {chapterEps.length > 0 ? (
                           chapterEps.map((ep, epIdx) => {
                             const completed = stats.completedEpisodeIds.includes(ep.id);
@@ -407,48 +411,49 @@ export function MapPage() {
                             return (
                               <div
                                 key={ep.id}
-                                className="flex items-center justify-between gap-2.5 rounded-[16px] border border-black/[0.055] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-white/[0.07] dark:bg-[#242426]"
+                                className="flex items-center justify-between gap-3 rounded-[16px] border border-black/[0.045] bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-white/[0.08] dark:bg-[#2C2C2E]"
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-2">
                                     <span
-                                      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                                      className={`ios-num inline-flex shrink-0 items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-semibold ${
                                         isAi
-                                          ? "bg-[#AF52DE]/12 text-[#8944AB] dark:bg-[#BF5AF2]/22 dark:text-[#DA8FFF]"
-                                          : "bg-[#007AFF]/10 text-[#0066CC] dark:bg-[#0A84FF]/20 dark:text-[#64B5FF]"
+                                          ? "bg-[#5856D6]/12 text-[#5856D6] dark:bg-[#5E5CE6]/22 dark:text-[#7D7AFF]"
+                                          : "bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
                                       }`}
                                     >
-                                      {isAi && <Sparkles className="h-2.5 w-2.5" />}
+                                      {isAi && <Sparkles className="h-3 w-3" />}
                                       EP.{String(epIdx + 1).padStart(2, "0")}
-                                      {isAi ? " AI" : " 首播"}
                                     </span>
-                                    <span className="truncate text-[14px] font-semibold text-[#1D1D1F] dark:text-white">
+                                    <span className="truncate text-[15px] font-semibold text-black dark:text-white">
                                       {primaryEpisodeTitle(ep.title)}
                                     </span>
                                     {completed && (
-                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34C759]" />
+                                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34C759] dark:text-[#30D158]" />
                                     )}
                                   </div>
-                                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                                  <div className="mt-1 flex items-center gap-2 truncate text-[12px] text-[rgba(60,60,67,0.58)] dark:text-[rgba(235,235,245,0.54)]">
                                     <span className="truncate">
                                       {cleanEpisodeSubtitle(ep.subtitle)}
                                     </span>
-                                    <span className="text-black/15 dark:text-white/15">·</span>
-                                    <span className="shrink-0">{ep.targetWordIds.length} 词</span>
-                                    <span className="inline-flex shrink-0 items-center gap-0.5">
-                                      <Clock className="h-2.5 w-2.5" />
+                                    <span className="opacity-30">·</span>
+                                    <span className="ios-num shrink-0">
+                                      {ep.targetWordIds.length} 词
+                                    </span>
+                                    <span className="ios-num inline-flex shrink-0 items-center gap-0.5">
+                                      <Clock className="h-3 w-3" />
                                       {ep.estimatedMinutes ?? 3}m
                                     </span>
                                   </div>
                                 </div>
 
-                                <div className="flex shrink-0 items-center gap-1">
+                                <div className="flex shrink-0 items-center gap-1.5">
                                   {isAi && (
                                     <button
                                       type="button"
                                       onClick={() => void deleteAiEpisode(ep.id)}
                                       aria-label="删除剧本"
-                                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#86868B] transition hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
+                                      className="flex h-8 w-8 items-center justify-center rounded-full text-[rgba(60,60,67,0.48)] transition hover:bg-[#FF3B30]/10 hover:text-[#FF3B30] dark:text-[rgba(235,235,245,0.45)]"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -456,9 +461,9 @@ export function MapPage() {
                                   <button
                                     type="button"
                                     onClick={() => launchEpisode(ep)}
-                                    className="lg-btn-primary inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold"
+                                    className="lg-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-[13px] font-semibold"
                                   >
-                                    <Play className="h-2.5 w-2.5 fill-white" />
+                                    <Play className="h-3 w-3 fill-white" />
                                     阅读
                                   </button>
                                 </div>
@@ -466,26 +471,26 @@ export function MapPage() {
                             );
                           })
                         ) : (
-                          <div className="rounded-[16px] border border-dashed border-black/[0.1] bg-white/70 px-3.5 py-3 text-xs text-[#6E6E73] dark:border-white/[0.12] dark:bg-white/[0.03] dark:text-[#98989D]">
+                          <div className="rounded-[16px] border border-dashed border-black/[0.1] bg-white/80 px-4 py-3.5 text-[13px] leading-relaxed text-[rgba(60,60,67,0.62)] dark:border-white/[0.12] dark:bg-white/[0.03] dark:text-[rgba(235,235,245,0.58)]">
                             本章尚未生成剧目，点击下方按钮自动抽取 6 个未学词编排 3 分钟话剧。
                           </div>
                         )}
 
-                        {/* Chapter Footer Action Row: Generate Next Episode + Jump to Chapter Vocab Ocean */}
-                        <div className="flex items-center gap-2 pt-0.5">
+                        {/* Chapter Footer Action Row */}
+                        <div className="flex items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => openQuickGenerate(chapter)}
-                            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#007AFF]/[0.1] text-xs font-semibold text-[#0066CC] transition hover:bg-[#007AFF]/[0.16] active:scale-[0.985] dark:bg-[#0A84FF]/[0.2] dark:text-[#64B5FF]"
+                            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#007AFF]/12 text-[13px] font-semibold text-[#007AFF] transition active:scale-[0.985] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]"
                           >
                             {chapterEps.length > 0 ? (
                               <>
-                                <Plus className="h-3.5 w-3.5" />
-                                AI 续写本章下一集
+                                <Plus className="h-4 w-4" />
+                                AI 续写下一集
                               </>
                             ) : (
                               <>
-                                <Wand2 className="h-3.5 w-3.5" />
+                                <Wand2 className="h-4 w-4" />
                                 AI 编排本章首幕
                               </>
                             )}
@@ -493,10 +498,10 @@ export function MapPage() {
                           <button
                             type="button"
                             onClick={() => openLexiconForChapter(effectiveBook, chapter.id)}
-                            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-black/[0.05] px-3.5 text-xs font-medium text-[#3A3A3C] transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.09] dark:text-[#E5E5EA]"
+                            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-[rgba(118,118,128,0.11)] px-4 text-[13px] font-medium text-black transition active:scale-95 dark:bg-[rgba(118,118,128,0.24)] dark:text-white"
                           >
-                            <Waves className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#64B5FF]" />
-                            词海
+                            <span>词海</span>
+                            <ChevronRight className="h-3.5 w-3.5 opacity-60" />
                           </button>
                         </div>
                       </div>
