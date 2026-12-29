@@ -51,12 +51,12 @@ interface FreeformConstellationModalProps {
 }
 
 const WORLD_CENTER = 500;
-const MIN_SCALE = 0.62;
+const MIN_SCALE = 0.58;
 const MAX_SCALE = 1.95;
 
 function getLodTier(s: number): LodTier {
-  if (s < 0.85) return "overview";
-  if (s > 1.35) return "deep";
+  if (s < 0.78) return "overview";
+  if (s > 1.28) return "deep";
   return "standard";
 }
 
@@ -115,8 +115,10 @@ export function FreeformConstellationModal({
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
 
   // Direct mutable transform refs for silky 60fps zero-rerender pan & pinch
-  const tfRef = useRef({ tx: 0, ty: 0, scale: 1.0 });
+  const tfRef = useRef({ tx: 0, ty: 0, scale: 0.86 });
   const lodRef = useRef<LodTier>("standard");
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragRef = useRef({
     active: false,
@@ -134,23 +136,22 @@ export function FreeformConstellationModal({
 
   const visibleNodes = useMemo(() => nodes.slice(0, 6), [nodes]);
 
-  // Generous zero-overlap radial world coordinates around (500, 500)
+  // Generous zero-overlap radial world coordinates around (500, 500) calibrated for 390px mobile fit
   const positioned = useMemo(() => {
     const count = Math.max(1, visibleNodes.length);
-    const rx = 215;
-    const ry = 192;
+    const rx = 166;
+    const ry = 172;
     return visibleNodes.map((node, i) => {
-      const angle =
-        -Math.PI / 2 +
-        (i / count) * Math.PI * 2 +
-        (count % 2 === 0 ? Math.PI / count : 0);
+      // Portrait-optimized vertical hexagon (nodes at top/bottom + 4 diagonal wings)
+      // keeps |cos(angle)| <= 0.866 so all 6 cards sit comfortably inside 390px mobile width
+      const angle = -Math.PI / 2 + (i / count) * Math.PI * 2;
       const x = WORLD_CENTER + Math.cos(angle) * rx;
       const y = WORLD_CENTER + Math.sin(angle) * ry;
       return { node, x, y, angle };
     });
   }, [visibleNodes]);
 
-  // Ring-2 ghost satellite positions (shown only in Overview < 0.85x)
+  // Ring-2 ghost satellite positions (shown only in Overview < 0.78x)
   const positionedRing2 = useMemo(() => {
     if (positioned.length === 0) return [];
     return ring2.slice(0, 6).map((sat, i) => {
@@ -159,8 +160,8 @@ export function FreeformConstellationModal({
       return {
         sat,
         parent,
-        x: WORLD_CENTER + Math.cos(offsetAngle) * 348,
-        y: WORLD_CENTER + Math.sin(offsetAngle) * 316
+        x: WORLD_CENTER + Math.cos(offsetAngle) * 296,
+        y: WORLD_CENTER + Math.sin(offsetAngle) * 284
       };
     });
   }, [positioned, ring2]);
@@ -196,9 +197,8 @@ export function FreeformConstellationModal({
       const vp = viewportRef.current;
       const vw = vp?.clientWidth || window.innerWidth;
       const vh = vp?.clientHeight || window.innerHeight;
-      const nextScale =
-        targetScale ??
-        Math.max(MIN_SCALE, Math.min(1.0, vw < 380 ? 0.86 : 0.96));
+      const defaultScale = vw < 430 ? 0.84 : 0.96;
+      const nextScale = targetScale ?? defaultScale;
       tfRef.current = {
         scale: nextScale,
         tx: vw / 2 - WORLD_CENTER * nextScale,
@@ -245,26 +245,34 @@ export function FreeformConstellationModal({
     [zoomAround]
   );
 
-  // Lock page scroll & bind Escape when open
+  // Lock page scroll, bind Escape, and center ONCE when opening (never re-trigger on parent re-renders!)
+  const prevCenterIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      prevCenterIdRef.current = null;
+      return;
+    }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
+    prevCenterIdRef.current = center.id;
     const raf = window.requestAnimationFrame(() => recenter(false));
     return () => {
       window.cancelAnimationFrame(raf);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose, recenter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
-  // Smoothly recenter whenever the center word hops
+  // Smoothly recenter ONLY when center word genuinely changes while already open
   useEffect(() => {
     if (!open) return;
+    if (prevCenterIdRef.current === center.id) return;
+    prevCenterIdRef.current = center.id;
     setSelected(null);
     recenter(true, tfRef.current.scale);
   }, [center.id, open, recenter]);
@@ -435,7 +443,7 @@ export function FreeformConstellationModal({
               ref={zoomReadoutRef}
               className="lg-chrome ios-num inline-flex h-9 items-center rounded-full px-3 text-[12px] font-semibold text-[rgba(60,60,67,0.7)] dark:text-[rgba(235,235,245,0.7)]"
             >
-              标准 0.96x
+              标准 0.84x
             </span>
             <button
               type="button"
@@ -480,7 +488,7 @@ export function FreeformConstellationModal({
               <circle
                 cx={WORLD_CENTER}
                 cy={WORLD_CENTER}
-                r="205"
+                r="170"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.1"
@@ -492,7 +500,7 @@ export function FreeformConstellationModal({
                   <circle
                     cx={WORLD_CENTER}
                     cy={WORLD_CENTER}
-                    r="338"
+                    r="290"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="0.9"
@@ -658,7 +666,7 @@ export function FreeformConstellationModal({
                       e.stopPropagation();
                       handleNodeTap(node);
                     }}
-                    className={`min-w-[106px] max-w-[164px] rounded-[18px] bg-white/94 px-3.5 py-2 text-left shadow-[0_6px_18px_rgba(0,0,0,0.065),0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-md transition active:scale-96 dark:bg-[#222226]/94 dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] ${
+                    className={`min-w-[100px] max-w-[144px] rounded-[18px] bg-white/94 px-3 py-2 text-left shadow-[0_6px_18px_rgba(0,0,0,0.065),0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-md transition active:scale-96 dark:bg-[#222226]/94 dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] ${
                       isSelected
                         ? "border-[1.5px] border-[#007AFF] ring-4 ring-[#007AFF]/15 dark:border-[#0A84FF] dark:ring-[#0A84FF]/22"
                         : "border border-black/[0.06] dark:border-white/[0.1]"
@@ -735,14 +743,14 @@ export function FreeformConstellationModal({
         <div
           className={`absolute right-4 z-30 flex flex-col items-center gap-2 transition-all duration-200 ${
             hasBottomSheet
-              ? "bottom-[calc(13.2rem+env(safe-area-inset-bottom))]"
-              : "bottom-[max(2.2rem,calc(env(safe-area-inset-bottom)+1.5rem))]"
+              ? "bottom-[calc(15.6rem+env(safe-area-inset-bottom))]"
+              : "bottom-[max(3.6rem,calc(env(safe-area-inset-bottom)+3rem))]"
           }`}
         >
           <div className="lg-chrome flex flex-col overflow-hidden rounded-full">
             <button
               type="button"
-              onClick={() => nudgeZoom(0.25)}
+              onClick={() => nudgeZoom(0.26)}
               aria-label="放大画布"
               className="flex h-10 w-10 items-center justify-center text-black transition active:opacity-50 dark:text-white"
             >
@@ -751,7 +759,7 @@ export function FreeformConstellationModal({
             <div className="ios-hairline-t mx-2" />
             <button
               type="button"
-              onClick={() => nudgeZoom(-0.25)}
+              onClick={() => nudgeZoom(-0.22)}
               aria-label="缩小画布"
               className="flex h-10 w-10 items-center justify-center text-black transition active:opacity-50 dark:text-white"
             >
@@ -760,7 +768,7 @@ export function FreeformConstellationModal({
           </div>
           <button
             type="button"
-            onClick={() => recenter(true, 0.96)}
+            onClick={() => recenter(true)}
             aria-label="居中复位"
             className="lg-chrome flex h-10 w-10 items-center justify-center rounded-full text-[#007AFF] transition active:scale-92 dark:text-[#0A84FF]"
           >
