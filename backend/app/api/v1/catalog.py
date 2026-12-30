@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import String, case, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -22,6 +22,22 @@ from app.schemas.contracts import (
 from app.services.gloss_service import lookup_gloss
 
 router = APIRouter(tags=["catalog"])
+
+
+_ZH_STOP = set("的地得了与和或使被把在对为之一个种性化有关")
+
+
+def _zh_overlap(a: str, b: str) -> int:
+    ca = {ch for ch in (a or "") if "\u4e00" <= ch <= "\u9fff" and ch not in _ZH_STOP}
+    if not ca:
+        return 0
+    return sum(1 for ch in set(b or "") if ch in ca)
+
+
+def _en_stem_overlap(a: str, b: str) -> int:
+    ta = {t[:5] for t in re.findall(r"[a-z]{4,}", (a or "").lower())}
+    tb = {t[:5] for t in re.findall(r"[a-z]{4,}", (b or "").lower())}
+    return len(ta & tb)
 
 
 def _parse_relations(raw) -> tuple[list[str], list[str]]:
@@ -197,6 +213,36 @@ async def get_word_graph(
     antonyms, word_family = _parse_relations(word.relations_json)
     collocations = [str(x).strip() for x in (word.collocations_json or []) if str(x).strip()]
 
+    # Free bidirectional reverse lookup from already-audited IELTS words (zero LLM cost!)
+    if not synonyms and not antonyms and not word_family:
+        lemma_low = word.lemma.strip().lower()
+        like_pat = f'%"{word.lemma.strip()}"%'
+        rev_stmt = (
+            select(VocabWord)
+            .where(
+                VocabWord.id != word.id,
+                VocabWord.owner_user_id.is_(None),
+                or_(
+                    VocabWord.ielts_synonyms_json.cast(String).ilike(like_pat),
+                    VocabWord.relations_json.cast(String).ilike(like_pat),
+                ),
+            )
+            .limit(12)
+        )
+        rev_rows = list((await db.scalars(rev_stmt)).all())
+        for rw in rev_rows:
+            r_syns = [str(x).strip().lower() for x in (rw.ielts_synonyms_json or [])]
+            r_ants, r_fams = _parse_relations(rw.relations_json)
+            if lemma_low in r_syns and (word.pos == "phr." or rw.pos == word.pos):
+                if rw.lemma not in synonyms and len(synonyms) < 3:
+                    synonyms.append(rw.lemma)
+            elif lemma_low in [x.lower() for x in r_ants] and (word.pos == "phr." or rw.pos == word.pos):
+                if rw.lemma not in antonyms and len(antonyms) < 2:
+                    antonyms.append(rw.lemma)
+            elif lemma_low in [x.lower() for x in r_fams]:
+                if rw.lemma not in word_family and len(word_family) < 2:
+                    word_family.append(rw.lemma)
+
     # Hydrate any synonym / antonym / wordFamily terms that exist in our 7,737-word DB
     lookup_terms = list({t.lower() for t in (synonyms + antonyms + word_family) if t})
     hydrated_rows: list[VocabWord] = []
@@ -229,14 +275,17 @@ async def get_word_graph(
     synonyms = _filter_same_pos(synonyms)
     antonyms = _filter_same_pos(antonyms)
 
-    # DK Same-Scene Visual Plate Peers (zero-cost genuine scene-level neighbors!)
+    # DK Same-Scene Visual Plate Peers ranked by same-page + semantic overlap + book spatial proximity
     dk_scene_title: str | None = None
     dk_peers: list[VocabWord] = []
     vis = await db.get(WordVisualAsset, word.id)
     if vis and vis.dk_title:
         dk_scene_title = vis.dk_title
+        target_rowid = await db.scalar(
+            select(literal_column("rowid")).select_from(VocabWord).where(VocabWord.id == word.id)
+        )
         peer_stmt = (
-            select(VocabWord)
+            select(VocabWord, WordVisualAsset.dk_page, literal_column("vocab_words.rowid"))
             .join(WordVisualAsset, WordVisualAsset.word_id == VocabWord.id)
             .where(
                 WordVisualAsset.dk_title == vis.dk_title,
@@ -246,13 +295,31 @@ async def get_word_graph(
                     VocabWord.owner_user_id == user.id if user else False,
                 ),
             )
-            .order_by(
-                case((VocabWord.pos == word.pos, 0), else_=1),
-                VocabWord.lemma.asc(),
-            )
-            .limit(8)
         )
-        dk_peers = list((await db.scalars(peer_stmt)).all())
+        candidates = (await db.execute(peer_stmt)).all()
+
+        def _score_dk_peer(row_tuple) -> tuple[float, int, str]:
+            peer_w, peer_page, peer_rowid = row_tuple
+            score = 0.0
+            # 1. Strongly lock onto the exact same sub-page (never mix p.169 university with p.170 library aisle)
+            if vis.dk_page is not None and peer_page == vis.dk_page:
+                score += 100.0
+            # 2. Chinese meaning semantic overlap (e.g. dorms <-> halls of residence, dining hall <-> refectory)
+            score += _zh_overlap(word.core_meaning_zh, peer_w.core_meaning_zh) * 38.0
+            # 3. English stem/token overlap (e.g. oven glove <-> oven mitt, graduation ceremony <-> ceremony)
+            score += _en_stem_overlap(word.lemma, peer_w.lemma) * 28.0
+            # 4. Same part of speech preference
+            if peer_w.pos == word.pos:
+                score += 12.0
+            # 5. Original DK visual diagram spatial sub-cluster proximity via contiguous SQLite rowid
+            if target_rowid is not None and peer_rowid is not None:
+                dist = abs(int(peer_rowid) - int(target_rowid))
+                if dist <= 30:
+                    score += 36.0 / (1.0 + dist * 0.45)
+            return (-score, abs(int(peer_rowid or 0) - int(target_rowid or 0)), peer_w.lemma.lower())
+
+        ranked = sorted(candidates, key=_score_dk_peer)
+        dk_peers = [row_tuple[0] for row_tuple in ranked[:8]]
 
     return WordGraphResponse(
         wordId=word.id,
