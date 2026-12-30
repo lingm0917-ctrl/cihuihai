@@ -26,6 +26,12 @@ export interface UserPreferences {
   llm: LlmConfig;
 }
 
+export interface EpisodeCompletionRecord {
+  bestRank: "S" | "A" | "B";
+  bestAccuracy: number;
+  playCount: number;
+}
+
 export interface UserStats {
   xp: number;
   streakDays: number;
@@ -33,6 +39,7 @@ export interface UserStats {
   dailyWordsReviewed: number;
   dailyGoalWords: number;
   completedEpisodeIds: string[];
+  episodeCompletions?: Record<string, EpisodeCompletionRecord>;
 }
 
 export interface BackupPayloadV1 {

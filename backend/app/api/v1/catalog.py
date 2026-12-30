@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import String, case, func, literal_column, or_, select
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import case, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import api_error, get_current_user, get_optional_user
+from app.core.deps import (
+    SlidingWindowLimiter,
+    api_error,
+    client_ip,
+    get_current_user,
+    get_optional_user,
+    get_visible_word,
+)
 from app.models.entities import Chapter, Episode, SceneAsset, User, VocabWord, WordVisualAsset
 from app.schemas.contracts import (
     CatalogBootstrapResponse,
@@ -20,8 +28,73 @@ from app.schemas.contracts import (
     WordGraphResponse,
 )
 from app.services.gloss_service import lookup_gloss
+from app.services.word_lookup_service import MAX_CUSTOM_WORDS_PER_USER, build_user_word_id
 
 router = APIRouter(tags=["catalog"])
+gloss_rate_limiter = SlidingWindowLimiter(max_hits=30, window_seconds=60)
+
+# Read-only in-memory reverse relation index for /words/{id}/graph (replaces JSON ILIKE full-table scan)
+# Maps referenced_lemma_lower -> list[(source_word_id, source_lemma, source_pos, rel_kind)]
+_REVERSE_GRAPH_LOCK = asyncio.Lock()
+_REVERSE_GRAPH_CACHE: tuple[int, dict[str, list[tuple[str, str, str, str]]]] | None = None
+
+
+def invalidate_reverse_graph_index() -> None:
+    global _REVERSE_GRAPH_CACHE
+    _REVERSE_GRAPH_CACHE = None
+
+
+async def _get_reverse_graph_index(
+    db: AsyncSession,
+) -> dict[str, list[tuple[str, str, str, str]]]:
+    global _REVERSE_GRAPH_CACHE
+    official_count = int(
+        (
+            await db.scalar(
+                select(func.count(VocabWord.id)).where(VocabWord.owner_user_id.is_(None))
+            )
+        )
+        or 0
+    )
+    cached = _REVERSE_GRAPH_CACHE
+    if cached is not None and cached[0] == official_count:
+        return cached[1]
+
+    async with _REVERSE_GRAPH_LOCK:
+        cached = _REVERSE_GRAPH_CACHE
+        if cached is not None and cached[0] == official_count:
+            return cached[1]
+
+        rows = (
+            await db.execute(
+                select(
+                    VocabWord.id,
+                    VocabWord.lemma,
+                    VocabWord.pos,
+                    VocabWord.ielts_synonyms_json,
+                    VocabWord.relations_json,
+                ).where(VocabWord.owner_user_id.is_(None))
+            )
+        ).all()
+
+        index: dict[str, list[tuple[str, str, str, str]]] = {}
+        for wid, lemma, pos, syns_raw, rels_raw in rows:
+            for s in syns_raw or []:
+                key = str(s).strip().lower()
+                if key:
+                    index.setdefault(key, []).append((wid, lemma, pos, "syn"))
+            ants, fams = _parse_relations(rels_raw)
+            for a in ants:
+                key = a.lower()
+                if key:
+                    index.setdefault(key, []).append((wid, lemma, pos, "ant"))
+            for f in fams:
+                key = f.lower()
+                if key:
+                    index.setdefault(key, []).append((wid, lemma, pos, "fam"))
+
+        _REVERSE_GRAPH_CACHE = (official_count, index)
+        return index
 
 
 _ZH_STOP = set("的地得了与和或使被把在对为之一个种性化有关")
@@ -205,43 +278,28 @@ async def get_word_graph(
     user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    word = await db.get(VocabWord, word_id)
-    if not word:
-        raise api_error(status.HTTP_404_NOT_FOUND, "WORD_NOT_FOUND", "词条不存在。")
+    word = await get_visible_word(db, word_id, user)
 
     synonyms = [str(x).strip() for x in (word.ielts_synonyms_json or []) if str(x).strip()]
     antonyms, word_family = _parse_relations(word.relations_json)
     collocations = [str(x).strip() for x in (word.collocations_json or []) if str(x).strip()]
 
-    # Free bidirectional reverse lookup from already-audited IELTS words (zero LLM cost!)
+    # O(1) bidirectional reverse lookup from in-memory official index (zero LLM cost, zero table scan)
     if not synonyms and not antonyms and not word_family:
         lemma_low = word.lemma.strip().lower()
-        like_pat = f'%"{word.lemma.strip()}"%'
-        rev_stmt = (
-            select(VocabWord)
-            .where(
-                VocabWord.id != word.id,
-                VocabWord.owner_user_id.is_(None),
-                or_(
-                    VocabWord.ielts_synonyms_json.cast(String).ilike(like_pat),
-                    VocabWord.relations_json.cast(String).ilike(like_pat),
-                ),
-            )
-            .limit(12)
-        )
-        rev_rows = list((await db.scalars(rev_stmt)).all())
-        for rw in rev_rows:
-            r_syns = [str(x).strip().lower() for x in (rw.ielts_synonyms_json or [])]
-            r_ants, r_fams = _parse_relations(rw.relations_json)
-            if lemma_low in r_syns and (word.pos == "phr." or rw.pos == word.pos):
-                if rw.lemma not in synonyms and len(synonyms) < 3:
-                    synonyms.append(rw.lemma)
-            elif lemma_low in [x.lower() for x in r_ants] and (word.pos == "phr." or rw.pos == word.pos):
-                if rw.lemma not in antonyms and len(antonyms) < 2:
-                    antonyms.append(rw.lemma)
-            elif lemma_low in [x.lower() for x in r_fams]:
-                if rw.lemma not in word_family and len(word_family) < 2:
-                    word_family.append(rw.lemma)
+        rev_index = await _get_reverse_graph_index(db)
+        for src_id, src_lemma, src_pos, rel_kind in rev_index.get(lemma_low, ()):
+            if src_id == word.id:
+                continue
+            if rel_kind == "syn" and (word.pos == "phr." or src_pos == word.pos):
+                if src_lemma not in synonyms and len(synonyms) < 3:
+                    synonyms.append(src_lemma)
+            elif rel_kind == "ant" and (word.pos == "phr." or src_pos == word.pos):
+                if src_lemma not in antonyms and len(antonyms) < 2:
+                    antonyms.append(src_lemma)
+            elif rel_kind == "fam":
+                if src_lemma not in word_family and len(word_family) < 2:
+                    word_family.append(src_lemma)
 
     # Hydrate any synonym / antonym / wordFamily terms that exist in our 7,737-word DB
     lookup_terms = list({t.lower() for t in (synonyms + antonyms + word_family) if t})
@@ -337,6 +395,8 @@ async def get_word_graph(
 async def list_episodes(
     chapterId: str | None = None,
     source: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -350,7 +410,9 @@ async def list_episodes(
         stmt = stmt.where(Episode.chapter_id == chapterId)
     if source:
         stmt = stmt.where(Episode.source == source)
-    rows = (await db.scalars(stmt.order_by(Episode.created_at.desc()))).all()
+    rows = (
+        await db.scalars(stmt.order_by(Episode.created_at.desc()).offset(offset).limit(limit))
+    ).all()
     return [r.script_json for r in rows]
 
 
@@ -388,31 +450,68 @@ async def import_custom_words(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    imported = 0
+    if not req.words:
+        return {"imported": 0}
+
+    valid_chapter_ids = set((await db.scalars(select(Chapter.id))).all())
     for item in req.words:
-        slug = re.sub(r"[^a-z0-9]+", "_", item.lemma.lower()).strip("_")
-        wid = item.id or f"w_u_{user.id[:8]}_{slug}"
-        existing = await db.get(VocabWord, wid)
-        if existing is None:
-            db.add(
-                VocabWord(
-                    id=wid,
-                    chapter_id=item.chapterId,
-                    owner_user_id=user.id,
-                    lemma=item.lemma.strip(),
-                    phonetic_uk=item.phoneticUK,
-                    phonetic_us=item.phoneticUS,
-                    pos=item.pos,
-                    core_meaning_zh=item.coreMeaningZh.strip(),
-                    english_cue=item.englishCue or f"Personal vocabulary: {item.lemma}",
-                    etymology_hint=item.etymologyHint,
-                    ielts_synonyms_json=item.ieltsSynonyms,
-                    collocations_json=item.collocations,
-                    band_level=item.bandLevel,
-                )
+        if item.chapterId not in valid_chapter_ids:
+            raise api_error(
+                status.HTTP_400_BAD_REQUEST,
+                "INVALID_CHAPTER_ID",
+                f"指定章节不存在：{item.chapterId}",
             )
+
+    existing_count = int(
+        (
+            await db.scalar(
+                select(func.count(VocabWord.id)).where(VocabWord.owner_user_id == user.id)
+            )
+        )
+        or 0
+    )
+
+    candidate_ids = [build_user_word_id(user.id, item.lemma) for item in req.words]
+    existing_map = {
+        w.id: w
+        for w in (
+            await db.scalars(select(VocabWord).where(VocabWord.id.in_(list(set(candidate_ids)))))
+        ).all()
+    }
+
+    imported = 0
+    added_new = 0
+    for item in req.words:
+        wid = build_user_word_id(user.id, item.lemma)
+        existing = existing_map.get(wid)
+        if existing is None:
+            if existing_count + added_new >= MAX_CUSTOM_WORDS_PER_USER:
+                raise api_error(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "CUSTOM_WORD_LIMIT_EXCEEDED",
+                    f"个人自定义词库已达上限（{MAX_CUSTOM_WORDS_PER_USER} 词）。",
+                )
+            word = VocabWord(
+                id=wid,
+                chapter_id=item.chapterId,
+                owner_user_id=user.id,
+                lemma=item.lemma.strip(),
+                phonetic_uk=item.phoneticUK,
+                phonetic_us=item.phoneticUS,
+                pos=item.pos,
+                core_meaning_zh=item.coreMeaningZh.strip(),
+                english_cue=item.englishCue or f"Personal vocabulary: {item.lemma}",
+                etymology_hint=item.etymologyHint,
+                ielts_synonyms_json=item.ieltsSynonyms,
+                collocations_json=item.collocations,
+                band_level=item.bandLevel,
+            )
+            db.add(word)
+            existing_map[wid] = word
+            added_new += 1
             imported += 1
         elif existing.owner_user_id == user.id:
+            existing.chapter_id = item.chapterId
             existing.core_meaning_zh = item.coreMeaningZh.strip()
             existing.ielts_synonyms_json = item.ieltsSynonyms
             imported += 1
@@ -421,5 +520,10 @@ async def import_custom_words(
 
 
 @router.get("/gloss/{word}", response_model=GlossResponse)
-async def get_gloss(word: str, db: AsyncSession = Depends(get_db)):
+async def get_gloss(
+    word: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    gloss_rate_limiter.check(f"gloss:{client_ip(request)}")
     return await lookup_gloss(db, word)

@@ -15,6 +15,7 @@ interface WordVisualFrameProps {
    */
   stage?: 1 | 2;
   compact?: boolean;
+  errorMessage?: string | null;
   onRequestGenerate?: () => void;
 }
 
@@ -27,6 +28,7 @@ export function WordVisualFrame({
   loading = false,
   stage = 2,
   compact = false,
+  errorMessage = null,
   onRequestGenerate
 }: WordVisualFrameProps) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -46,16 +48,25 @@ export function WordVisualFrame({
   }
 
   if (!visual || visual.status !== "ready") {
-    if (!onRequestGenerate) return null;
+    if (!onRequestGenerate && !errorMessage) return null;
     return (
-      <button
-        type="button"
-        onClick={onRequestGenerate}
-        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-black/[0.12] bg-black/[0.02] text-xs font-medium text-[#6E6E73] transition hover:border-[#007AFF]/40 hover:text-[#007AFF] dark:border-white/[0.14] dark:bg-white/[0.03] dark:text-[#AEAEB2] dark:hover:text-[#64B5FF]"
-      >
-        <ImageIcon className="h-3.5 w-3.5" />
-        加载联想配图
-      </button>
+      <div className="space-y-1.5">
+        {onRequestGenerate && (
+          <button
+            type="button"
+            onClick={onRequestGenerate}
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-black/[0.12] bg-black/[0.02] text-xs font-medium text-[#6E6E73] transition hover:border-[#007AFF]/40 hover:text-[#007AFF] dark:border-white/[0.14] dark:bg-white/[0.03] dark:text-[#AEAEB2] dark:hover:text-[#64B5FF]"
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            生成联想配图
+          </button>
+        )}
+        {errorMessage && (
+          <p className="rounded-xl bg-[#FF9500]/10 px-3 py-1.5 text-center text-[11px] font-medium text-[#B25000] dark:bg-[#FF9F0A]/15 dark:text-[#FFD180]">
+            {errorMessage}
+          </p>
+        )}
+      </div>
     );
   }
 

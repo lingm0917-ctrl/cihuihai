@@ -8,13 +8,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import SlidingWindowLimiter, client_ip, require_admin
+from app.core.deps import (
+    SlidingWindowLimiter,
+    client_ip,
+    get_current_user,
+    get_optional_user,
+    require_admin,
+)
 from app.models.entities import User
 from app.services.tts_engines import VOICE_PRESETS, get_tts_engine
 from app.services.tts_service import ensure_audio_cached, prewarm_builtin_episodes_audio
 
 router = APIRouter(tags=["tts"])
 tts_rate_limiter = SlidingWindowLimiter(max_hits=60, window_seconds=60)
+tts_prewarm_limiter = SlidingWindowLimiter(max_hits=10, window_seconds=60)
 
 
 class PrewarmItem(BaseModel):
@@ -48,16 +55,18 @@ async def stream_tts_audio(
     accent: Literal["en-GB", "en-US"] = Query(default="en-GB"),
     voice: Literal["female", "male"] = Query(default="female"),
     rate: float = Query(default=0.95, ge=0.75, le=1.25),
+    user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    tts_rate_limiter.check(f"tts:{client_ip(request)}")
-    abs_path, _media_url, was_cached = await ensure_audio_cached(
+    tts_rate_limiter.check(f"tts:{user.id if user else client_ip(request)}")
+    abs_path, media_url, was_cached = await ensure_audio_cached(
         db,
         raw_text=text,
         kind=kind,
         accent=accent,
         voice_gender=voice,
         rate=rate,
+        user=user,
     )
     return FileResponse(
         path=str(abs_path),
@@ -66,6 +75,7 @@ async def stream_tts_audio(
             "Cache-Control": "public, max-age=2592000, immutable",
             "Accept-Ranges": "bytes",
             "X-Lexi-Audio-Cache": "HIT" if was_cached else "MISS",
+            "X-Lexi-Audio-Url": media_url,
         },
     )
 
@@ -73,10 +83,10 @@ async def stream_tts_audio(
 @router.post("/tts/prewarm")
 async def prewarm_tts_items(
     req: PrewarmRequest,
-    request: Request,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    tts_rate_limiter.check(f"prewarm:{client_ip(request)}")
+    tts_prewarm_limiter.check(f"tts_prewarm:{user.id}")
     urls: dict[str, str] = {}
     for item in req.items[:12]:
         try:
@@ -87,6 +97,7 @@ async def prewarm_tts_items(
                 accent=req.accent,
                 voice_gender=req.voice,
                 rate=req.rate,
+                user=user,
             )
             urls[item.text] = media_url
         except Exception:

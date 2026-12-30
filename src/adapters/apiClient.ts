@@ -16,6 +16,8 @@ export interface AiQuotaInfo {
   dailyLimit: number;
   monthlyUsed: number;
   monthlyLimit: number;
+  dailyVisualUsed?: number;
+  dailyVisualLimit?: number;
   defaultModel: string;
   serverLlmConfigured: boolean;
 }
@@ -146,13 +148,19 @@ export function saveStoredTokens(tokens: AuthTokens | null): void {
 class ApiClient {
   private refreshPromise: Promise<AuthTokens | null> | null = null;
 
-  private async request<T>(
+  private async fetchWithAuthRetry(
     path: string,
-    options: RequestInit & { auth?: boolean; retryOn401?: boolean } = {}
-  ): Promise<T> {
-    const { auth = false, retryOn401 = true, headers: extraHeaders, ...rest } = options;
+    options: RequestInit & { auth?: boolean; retryOn401?: boolean; jsonContentType?: boolean } = {}
+  ): Promise<Response> {
+    const {
+      auth = false,
+      retryOn401 = true,
+      jsonContentType = true,
+      headers: extraHeaders,
+      ...rest
+    } = options;
     const headers = new Headers(extraHeaders);
-    if (!(rest.body instanceof FormData) && !headers.has("Content-Type")) {
+    if (jsonContentType && !(rest.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -167,12 +175,32 @@ class ApiClient {
     const res = await fetch(`${API_BASE}${path}`, { ...rest, headers });
 
     if (res.status === 401 && retryOn401 && tokens?.refreshToken) {
-      const nextTokens = await this.refreshTokens(tokens.refreshToken);
-      if (nextTokens) {
-        return this.request<T>(path, { ...options, retryOn401: false });
+      // Check if another concurrent request already rotated tokens in storage
+      const latestTokens = loadStoredTokens();
+      if (latestTokens?.accessToken && latestTokens.accessToken !== tokens.accessToken) {
+        return this.fetchWithAuthRetry(path, { ...options, retryOn401: false });
       }
-      saveStoredTokens(null);
+      const nextTokens = await this.refreshTokens(
+        latestTokens?.refreshToken || tokens.refreshToken
+      );
+      if (nextTokens) {
+        return this.fetchWithAuthRetry(path, { ...options, retryOn401: false });
+      }
+      // Only clear storage if tokens were NOT concurrently updated to a newer pair
+      const afterFailTokens = loadStoredTokens();
+      if (!afterFailTokens || afterFailTokens.refreshToken === tokens.refreshToken) {
+        saveStoredTokens(null);
+      }
     }
+
+    return res;
+  }
+
+  private async request<T>(
+    path: string,
+    options: RequestInit & { auth?: boolean; retryOn401?: boolean } = {}
+  ): Promise<T> {
+    const res = await this.fetchWithAuthRetry(path, { ...options, jsonContentType: true });
 
     if (!res.ok) {
       let message = `请求失败 (${res.status})`;
@@ -389,15 +417,70 @@ class ApiClient {
 
   generateWordVisual(wordId: string): Promise<WordVisualPayload> {
     return this.request<WordVisualPayload>(`/words/${encodeURIComponent(wordId)}/visual/generate`, {
-      method: "POST"
+      method: "POST",
+      auth: true
     });
   }
 
-  prewarmWordVisuals(wordIds: string[]): Promise<{ visuals: Record<string, WordVisualPayload> }> {
-    return this.request<{ visuals: Record<string, WordVisualPayload> }>("/words/visuals/prewarm", {
+  fetchWordVisualsBatch(
+    wordIds: string[]
+  ): Promise<{ visuals: Record<string, WordVisualPayload> }> {
+    return this.request<{ visuals: Record<string, WordVisualPayload> }>("/words/visuals/batch", {
       method: "POST",
       body: JSON.stringify({ wordIds: wordIds.slice(0, 12) })
     });
+  }
+
+  prewarmWordVisuals(
+    wordIds: string[],
+    generate = false
+  ): Promise<{ visuals: Record<string, WordVisualPayload> }> {
+    return this.request<{ visuals: Record<string, WordVisualPayload> }>("/words/visuals/prewarm", {
+      method: "POST",
+      auth: generate,
+      body: JSON.stringify({ wordIds: wordIds.slice(0, 12), generate })
+    });
+  }
+
+  prewarmTts(params: {
+    items: Array<{ text: string; kind: "word" | "sentence" }>;
+    accent: "en-GB" | "en-US";
+    voice: "female" | "male";
+    rate: number;
+  }): Promise<{ urls: Record<string, string> }> {
+    return this.request<{ urls: Record<string, string> }>("/tts/prewarm", {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify(params)
+    });
+  }
+
+  async fetchTtsAudio(params: {
+    text: string;
+    kind: "word" | "sentence";
+    accent: "en-GB" | "en-US";
+    voice: "female" | "male";
+    rate: number;
+  }): Promise<{ blob: Blob; mediaUrl: string | null }> {
+    const query =
+      `/tts/audio?text=${encodeURIComponent(params.text)}` +
+      `&kind=${params.kind}` +
+      `&accent=${encodeURIComponent(params.accent)}` +
+      `&voice=${encodeURIComponent(params.voice)}` +
+      `&rate=${params.rate.toFixed(2)}`;
+    const res = await this.fetchWithAuthRetry(query, {
+      method: "GET",
+      auth: true,
+      jsonContentType: false
+    });
+    if (!res.ok) {
+      const err = new Error(`TTS 请求失败 (${res.status})`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    const mediaUrl = res.headers.get("X-Lexi-Audio-Url");
+    const blob = await res.blob();
+    return { blob, mediaUrl };
   }
 }
 

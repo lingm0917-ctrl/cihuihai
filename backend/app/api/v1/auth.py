@@ -46,7 +46,12 @@ async def login(
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh(req: RefreshRequest, db: AsyncSession = Depends(get_db)):
+async def refresh(
+    req: RefreshRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    auth_rate_limiter.check(f"refresh:{client_ip(request)}")
     return await rotate_refresh_token(db, req.refreshToken, req.deviceLabel)
 
 

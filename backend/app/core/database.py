@@ -31,7 +31,7 @@ def build_engine(database_url: str) -> AsyncEngine:
             cursor.execute("PRAGMA journal_mode=WAL;")
             cursor.execute("PRAGMA synchronous=NORMAL;")
             cursor.execute("PRAGMA foreign_keys=ON;")
-            cursor.execute("PRAGMA busy_timeout=5000;")
+            cursor.execute("PRAGMA busy_timeout=15000;")
             cursor.close()
 
     return engine

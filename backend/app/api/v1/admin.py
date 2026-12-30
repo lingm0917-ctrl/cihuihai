@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.catalog import invalidate_reverse_graph_index
 from app.core.database import get_db
 from app.core.deps import api_error, require_admin
 from app.models.entities import Episode, User, VocabWord
@@ -117,6 +118,7 @@ async def admin_bulk_upsert_vocab(
             existing.band_level = item.bandLevel
         upserted += 1
     await db.commit()
+    invalidate_reverse_graph_index()
     return {"upserted": upserted}
 
 

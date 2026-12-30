@@ -8,13 +8,67 @@ from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy import text
 from app.api.v1 import admin, ai, auth, catalog, sync, tts, visuals
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.database import AsyncSessionLocal, Base, engine
 from app.services.auth_service import ensure_initial_admin
 
 
+def validate_production_config(settings: Settings) -> None:
+    """Fail-closed startup guard for production deployments."""
+    if settings.app_env.strip().lower() != "production":
+        return
+
+    errors: list[str] = []
+
+    jwt_secret = settings.jwt_secret.strip()
+    jwt_low = jwt_secret.lower()
+    if (
+        len(jwt_secret) < 32
+        or "dev-only" in jwt_low
+        or "change-me" in jwt_low
+        or "change_me" in jwt_low
+    ):
+        errors.append("JWT_SECRET must be >= 32 characters and not a default placeholder")
+
+    admin_pw = settings.admin_password.strip()
+    pw_low = admin_pw.lower()
+    if len(admin_pw) < 12 or "change_me" in pw_low or "change-me" in pw_low:
+        errors.append("ADMIN_PASSWORD must be >= 12 characters and must not contain CHANGE_ME")
+
+    if settings.registration_mode.strip().lower() == "invite_only":
+        codes = settings.invite_code_set
+        if not codes or any(
+            "change_me" in c.lower() or "change-me" in c.lower() for c in codes
+        ):
+            errors.append(
+                "INVITE_CODES must be non-empty and must not contain CHANGE_ME in invite_only mode"
+            )
+
+    if errors:
+        raise RuntimeError("Production startup check failed: " + "; ".join(errors))
+
+
 async def _ensure_schema_columns(conn) -> None:
-    """Idempotent lightweight column migration for SQLite tables upgraded in place."""
+    """Idempotent lightweight column & index migration for SQLite tables upgraded in place."""
+    u_res = await conn.execute(text("PRAGMA table_info(users)"))
+    u_cols = {row[1] for row in u_res.fetchall()}
+    if u_cols:
+        if "daily_visual_limit" not in u_cols:
+            await conn.execute(
+                text("ALTER TABLE users ADD COLUMN daily_visual_limit INTEGER NOT NULL DEFAULT 5")
+            )
+        if "token_version" not in u_cols:
+            await conn.execute(
+                text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+            )
+
+    ai_res = await conn.execute(text("PRAGMA table_info(ai_usage_logs)"))
+    ai_cols = {row[1] for row in ai_res.fetchall()}
+    if ai_cols and "action" not in ai_cols:
+        await conn.execute(
+            text("ALTER TABLE ai_usage_logs ADD COLUMN action VARCHAR(24) NOT NULL DEFAULT 'episode'")
+        )
+
     ch_res = await conn.execute(text("PRAGMA table_info(chapters)"))
     ch_cols = {row[1] for row in ch_res.fetchall()}
     if ch_cols and "book_source" not in ch_cols:
@@ -31,22 +85,34 @@ async def _ensure_schema_columns(conn) -> None:
 
     res = await conn.execute(text("PRAGMA table_info(word_visual_assets)"))
     cols = {row[1] for row in res.fetchall()}
-    if not cols:
-        return
-    migrations = [
-        ("kind", "VARCHAR(24) NOT NULL DEFAULT 'text_only'"),
-        ("image_url", "VARCHAR(255)"),
-        ("plate_url", "VARCHAR(255)"),
-        ("dk_title", "VARCHAR(128)"),
-        ("dk_page", "INTEGER"),
+    if cols:
+        migrations = [
+            ("kind", "VARCHAR(24) NOT NULL DEFAULT 'text_only'"),
+            ("image_url", "VARCHAR(255)"),
+            ("plate_url", "VARCHAR(255)"),
+            ("dk_title", "VARCHAR(128)"),
+            ("dk_page", "INTEGER"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in cols:
+                await conn.execute(
+                    text(f"ALTER TABLE word_visual_assets ADD COLUMN {col_name} {col_def}")
+                )
+
+    # Idempotent composite indexes for hot queries & quota checks
+    index_stmts = [
+        "CREATE INDEX IF NOT EXISTS ix_wva_dk_title_page ON word_visual_assets (dk_title, dk_page)",
+        "CREATE INDEX IF NOT EXISTS ix_uwp_user_updated ON user_word_progress (user_id, updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_ai_usage_user_byok_status_created ON ai_usage_logs (user_id, used_byok, status, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_ai_usage_action_status_created ON ai_usage_logs (action, status, created_at)",
     ]
-    for col_name, col_def in migrations:
-        if col_name not in cols:
-            await conn.execute(text(f"ALTER TABLE word_visual_assets ADD COLUMN {col_name} {col_def}"))
+    for stmt in index_stmts:
+        await conn.execute(text(stmt))
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_production_config(get_settings())
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await _ensure_schema_columns(conn)
@@ -57,18 +123,23 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    is_prod = settings.app_env.strip().lower() == "production"
     app = FastAPI(
         title=settings.app_name,
         version="1.0.0",
         lifespan=lifespan,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Accept"],
+        expose_headers=["X-Lexi-Audio-Cache", "X-Lexi-Audio-Url"],
     )
 
     @app.exception_handler(HTTPException)

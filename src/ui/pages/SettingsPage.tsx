@@ -149,6 +149,9 @@ export function SettingsPage() {
                     {cloudUser.quota.unlimited
                       ? "不限次数"
                       : `今日 ${cloudUser.quota.dailyUsed}/${cloudUser.quota.dailyLimit}`}
+                    {cloudUser.quota.dailyVisualLimit !== undefined &&
+                      cloudUser.quota.dailyVisualLimit > 0 &&
+                      ` · 配图 ${cloudUser.quota.dailyVisualUsed ?? 0}/${cloudUser.quota.dailyVisualLimit}`}
                     {lastSyncedAt && " · 已同步"}
                   </div>
                 </div>

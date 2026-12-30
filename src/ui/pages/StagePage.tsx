@@ -33,11 +33,13 @@ export function StagePage() {
     cloudUser,
     wordVisuals,
     visualLoadingIds,
+    visualErrors,
     getAllWords,
     getAllWordMap,
     ensureEpisodeWordsLoaded,
     prewarmEpisodeVisuals,
-    ensureWordVisual,
+    loadCachedWordVisual,
+    generateWordVisual,
     generateNextEpisode,
     lookupAndAddWordToDb,
     manualMarkWord,
@@ -86,13 +88,13 @@ export function StagePage() {
     });
   }, [activeEpisode, cloudOnline, ensureEpisodeWordsLoaded, prewarmEpisodeVisuals]);
 
-  // Ensure visual mnemonic exists ONCE when user inspects a target word
+  // Load ALREADY-CACHED visual only when user inspects a target word (never auto-generate!)
   const inspectedWordId = inspectedWord?.wordId ?? null;
   useEffect(() => {
     if (!inspectedWordId || !cloudOnline) return;
     if (useAppStore.getState().wordVisuals[inspectedWordId]?.status === "ready") return;
-    void ensureWordVisual(inspectedWordId);
-  }, [inspectedWordId, cloudOnline, ensureWordVisual]);
+    void loadCachedWordVisual(inspectedWordId);
+  }, [inspectedWordId, cloudOnline, loadCachedWordVisual]);
 
   // Silently prewarm target words for this episode once lemmas are resolved
   const targetLemmasKey = activeEpisode
@@ -598,9 +600,10 @@ export function StagePage() {
         progress={inspectedWord ? progressMap[inspectedWord.wordId] : undefined}
         visual={inspectedWordRecord ? wordVisuals[inspectedWordRecord.id] : undefined}
         visualLoading={Boolean(inspectedWordRecord && visualLoadingIds[inspectedWordRecord.id])}
+        visualError={inspectedWordRecord ? visualErrors[inspectedWordRecord.id] : null}
         onRequestVisual={
           inspectedWordRecord && cloudOnline
-            ? () => void ensureWordVisual(inspectedWordRecord.id)
+            ? () => void generateWordVisual(inspectedWordRecord.id)
             : undefined
         }
         onRevealChinese={revealWordChinese}

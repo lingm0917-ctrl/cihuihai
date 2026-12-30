@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Accent, VoiceGender } from "../domain/settings";
 import type { VocabWord } from "../domain/vocab";
 import { stripVocabMarkup } from "../engine/markupParser";
+import { apiClient, loadStoredTokens } from "./apiClient";
 import { API_BASE, resolveMediaUrl } from "./mediaUrl";
 
 export interface AudioPlaybackState {
@@ -36,9 +37,12 @@ export interface ISpeechSynthesizer {
 
 /**
  * Cloud-first Hybrid Speech Synthesizer:
- * 1. Primary path: synchronous HTMLAudioElement playback against `/api/v1/tts/audio`
- *    (or prewarmed static `/media/audio/*.mp3` URL) — 100% compatible with iOS Safari,
- *    WeChat mobile WebView, Android, and desktop browsers with natural neural voices.
+ * 1. Primary path:
+ *    - Prewarmed / already-resolved static `/media/audio/*.mp3` URL -> instant synchronous playback.
+ *    - Logged-in user on cache miss -> authenticated `apiClient.fetchTtsAudio` (carries Bearer token
+ *      with automatic singleflight 401 token refresh) -> plays Blob URL & caches static media URL.
+ *    - Anonymous guest -> direct `/api/v1/tts/audio` URL (works for cached audio, official bank,
+ *      public episodes, and whitelisted audition sentence).
  * 2. Offline fallback: browser `window.speechSynthesis` when offline or unreachable.
  */
 export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
@@ -50,6 +54,7 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
   private listeners = new Set<() => void>();
   private audioEl: HTMLAudioElement | null = null;
   private prewarmedUrls = new Map<string, string>();
+  private activeBlobUrl: string | null = null;
   private playSeq = 0;
   private errorTimer: number | null = null;
 
@@ -78,6 +83,17 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
     }
   }
 
+  private revokeActiveBlobUrl(): void {
+    if (this.activeBlobUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try {
+        URL.revokeObjectURL(this.activeBlobUrl);
+      } catch {
+        // ignore
+      }
+    }
+    this.activeBlobUrl = null;
+  }
+
   private getAudioElement(): HTMLAudioElement | null {
     if (typeof window === "undefined" || typeof Audio === "undefined") return null;
     if (!this.audioEl) {
@@ -91,9 +107,15 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
     kind: "word" | "sentence",
     text: string,
     accent: Accent,
-    voice: VoiceGender
+    voice: VoiceGender,
+    rate = 0.95
   ): string {
-    return `${kind}|${accent}|${voice}|${text.trim().toLowerCase()}`;
+    const qRate = Math.round(Math.max(0.75, Math.min(1.25, rate)) * 20) / 20;
+    const rateTag =
+      kind === "word" && (qRate === 0.9 || qRate === 0.95 || qRate === 1.0)
+        ? "std"
+        : `r${Math.round(qRate * 100)}`;
+    return `${kind}|${accent}|${voice}|${rateTag}|${text.trim().toLowerCase()}`;
   }
 
   speakWord(
@@ -130,28 +152,25 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
     rate = 0.95
   ): Promise<void> {
     if (typeof window === "undefined" || !words.length) return;
+    const tokens = loadStoredTokens();
+    if (!tokens?.accessToken) return;
+
     const uncached = words
       .map((w) => w.trim())
-      .filter((w) => w && !this.prewarmedUrls.has(this.cacheMapKey("word", w, accent, voice)))
+      .filter((w) => w && !this.prewarmedUrls.has(this.cacheMapKey("word", w, accent, voice, rate)))
       .slice(0, 12);
     if (!uncached.length) return;
 
     try {
-      const resp = await fetch(`${API_BASE}/tts/prewarm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: uncached.map((text) => ({ text, kind: "word" })),
-          accent,
-          voice,
-          rate
-        })
+      const body = await apiClient.prewarmTts({
+        items: uncached.map((text) => ({ text, kind: "word" })),
+        accent,
+        voice,
+        rate
       });
-      if (!resp.ok) return;
-      const body = (await resp.json()) as { urls?: Record<string, string> };
       for (const [text, url] of Object.entries(body.urls ?? {})) {
         this.prewarmedUrls.set(
-          this.cacheMapKey("word", text, accent, voice),
+          this.cacheMapKey("word", text, accent, voice, rate),
           resolveMediaUrl(url)
         );
       }
@@ -174,6 +193,7 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
         // ignore uninitialized media seek
       }
     }
+    this.revokeActiveBlobUrl();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -182,6 +202,42 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
       }
     }
     this.emit({ status: "idle", activeKey: null, engine: null });
+  }
+
+  private playUrlOnAudio(
+    audio: HTMLAudioElement,
+    url: string,
+    cleanText: string,
+    accent: Accent,
+    rate: number,
+    itemKey: string,
+    seq: number
+  ): void {
+    if (seq !== this.playSeq) return;
+    audio.onplaying = () => {
+      if (seq !== this.playSeq) return;
+      this.emit({ status: "playing", activeKey: itemKey, engine: "cloud" });
+    };
+    audio.onended = () => {
+      if (seq !== this.playSeq) return;
+      this.revokeActiveBlobUrl();
+      this.emit({ status: "idle", activeKey: null, engine: null });
+    };
+    audio.onerror = () => {
+      if (seq !== this.playSeq) return;
+      this.revokeActiveBlobUrl();
+      this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
+    };
+
+    audio.src = url;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {
+        if (seq !== this.playSeq) return;
+        this.revokeActiveBlobUrl();
+        this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
+      });
+    }
   }
 
   private playHybrid(
@@ -213,35 +269,65 @@ export class HybridSpeechSynthesizer implements ISpeechSynthesizer {
       return;
     }
 
-    const prewarmed = this.prewarmedUrls.get(this.cacheMapKey(kind, cleanText, accent, voice));
-    const url =
-      prewarmed ??
-      `${API_BASE}/tts/audio?text=${encodeURIComponent(cleanText)}&kind=${kind}&accent=${encodeURIComponent(accent)}&voice=${encodeURIComponent(voice)}&rate=${rate.toFixed(2)}`;
-
+    const cacheKey = this.cacheMapKey(kind, cleanText, accent, voice, rate);
+    const prewarmed = this.prewarmedUrls.get(cacheKey);
     this.emit({ status: "loading", activeKey: itemKey, engine: "cloud" });
 
-    audio.onplaying = () => {
-      if (seq !== this.playSeq) return;
-      this.emit({ status: "playing", activeKey: itemKey, engine: "cloud" });
-    };
-    audio.onended = () => {
-      if (seq !== this.playSeq) return;
-      this.emit({ status: "idle", activeKey: null, engine: null });
-    };
-    audio.onerror = () => {
-      if (seq !== this.playSeq) return;
-      this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
-    };
-
-    // Synchronous src assignment + play() inside user click gesture guarantees iOS & WeChat playback
-    audio.src = url;
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {
-        if (seq !== this.playSeq) return;
-        this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
-      });
+    // Fast synchronous path when static URL is already known
+    if (prewarmed) {
+      this.playUrlOnAudio(audio, prewarmed, cleanText, accent, rate, itemKey, seq);
+      return;
     }
+
+    // Logged-in path: fetch via apiClient (sends Authorization Bearer + auto-refreshes 401!)
+    // so private AI episodes & custom words never 401 on raw <audio src="...">
+    const tokens = loadStoredTokens();
+    if (tokens?.accessToken) {
+      try {
+        // Unlock media element synchronously inside user click gesture for mobile Safari/WebView
+        audio.load();
+      } catch {
+        // ignore in non-browser test environments
+      }
+      void apiClient
+        .fetchTtsAudio({ text: cleanText, kind, accent, voice, rate })
+        .then(({ blob, mediaUrl }) => {
+          if (seq !== this.playSeq) return;
+          const resolvedStatic = mediaUrl ? resolveMediaUrl(mediaUrl) : null;
+          if (resolvedStatic) {
+            this.prewarmedUrls.set(cacheKey, resolvedStatic);
+          }
+
+          let playSrc: string | null = null;
+          if (
+            typeof URL !== "undefined" &&
+            typeof URL.createObjectURL === "function" &&
+            blob &&
+            blob.size > 0
+          ) {
+            this.revokeActiveBlobUrl();
+            playSrc = URL.createObjectURL(blob);
+            this.activeBlobUrl = playSrc;
+          } else if (resolvedStatic) {
+            playSrc = resolvedStatic;
+          }
+
+          if (!playSrc) {
+            this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
+            return;
+          }
+          this.playUrlOnAudio(audio, playSrc, cleanText, accent, rate, itemKey, seq);
+        })
+        .catch(() => {
+          if (seq !== this.playSeq) return;
+          this.fallbackBrowserSpeech(cleanText, accent, rate, itemKey, seq);
+        });
+      return;
+    }
+
+    // Anonymous guest path: synchronous play for cached audio / official bank / public episodes / audition
+    const directUrl = `${API_BASE}/tts/audio?text=${encodeURIComponent(cleanText)}&kind=${kind}&accent=${encodeURIComponent(accent)}&voice=${encodeURIComponent(voice)}&rate=${rate.toFixed(2)}`;
+    this.playUrlOnAudio(audio, directUrl, cleanText, accent, rate, itemKey, seq);
   }
 
   private fallbackBrowserSpeech(

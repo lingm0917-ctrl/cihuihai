@@ -17,6 +17,7 @@ interface TwoStagePopoverProps {
   progress?: UserWordProgress;
   visual?: WordVisualPayload | null;
   visualLoading?: boolean;
+  visualError?: string | null;
   onRequestVisual?: () => void;
   onRevealChinese: () => void;
   onClose: () => void;
@@ -38,6 +39,7 @@ export function TwoStagePopover({
   progress,
   visual,
   visualLoading = false,
+  visualError = null,
   onRequestVisual,
   onRevealChinese,
   onClose,
@@ -127,13 +129,14 @@ export function TwoStagePopover({
               </div>
 
               {/* Word Visual Mnemonic Illustration (Stage 1: text-free dk_spot/wanx_dk; Stage 2: + dk_plate & caption & lightbox) */}
-              {(visual?.status === "ready" || visualLoading || onRequestVisual) && (
+              {(visual?.status === "ready" || visualLoading || onRequestVisual || visualError) && (
                 <div className="mt-3">
                   <WordVisualFrame
                     visual={visual}
                     loading={visualLoading}
                     stage={stage}
                     compact={stage === 2}
+                    errorMessage={visualError}
                     onRequestGenerate={onRequestVisual}
                   />
                 </div>

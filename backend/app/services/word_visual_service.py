@@ -1,23 +1,29 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import io
+import logging
 import re
-from pathlib import Path
+import time
 from typing import Any
 
 import httpx
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.models.entities import Episode, VocabWord, WordVisualAsset
+from app.core.deps import api_error, get_user_visual_lock
+from app.models.entities import AiUsageLog, Episode, User, VocabWord, WordVisualAsset
 from app.schemas.contracts import WordVisualOut
 from app.services.ai_story_service import call_openai_compat_json
 
+logger = logging.getLogger(__name__)
+
 _WORD_LOCKS: dict[str, asyncio.Lock] = {}
-_PREWARM_SEMAPHORE = asyncio.Semaphore(3)
+_VISUAL_SEMAPHORE = asyncio.Semaphore(2)
 
 DASHSCOPE_T2I_URL = (
     "https://dashscope.aliyuncs.com/api/v1/services/aigc/text2image/image-synthesis"
@@ -31,7 +37,32 @@ NEGATIVE_PROMPT = (
 )
 
 
+@dataclass(frozen=True)
+class _WordSnapshot:
+    id: str
+    lemma: str
+    pos: str
+    core_meaning_zh: str
+    english_cue: str
+    ielts_synonyms_json: list[str]
+
+
+def _snapshot_word(word: VocabWord) -> _WordSnapshot:
+    return _WordSnapshot(
+        id=word.id,
+        lemma=word.lemma,
+        pos=word.pos,
+        core_meaning_zh=word.core_meaning_zh,
+        english_cue=word.english_cue,
+        ielts_synonyms_json=list(word.ielts_synonyms_json or []),
+    )
+
+
 def _get_word_lock(word_id: str) -> asyncio.Lock:
+    if len(_WORD_LOCKS) > 5000:
+        idle = [k for k, lk in _WORD_LOCKS.items() if not lk.locked()]
+        for k in idle[:1000]:
+            _WORD_LOCKS.pop(k, None)
     lock = _WORD_LOCKS.get(word_id)
     if lock is None:
         lock = asyncio.Lock()
@@ -59,7 +90,7 @@ def _build_concept_system_prompt() -> str:
     )
 
 
-def _build_concept_user_prompt(word: VocabWord) -> str:
+def _build_concept_user_prompt(word: VocabWord | _WordSnapshot) -> str:
     syns = ", ".join(word.ielts_synonyms_json or [])
     return (
         f"Word: {word.lemma} ({word.pos})\n"
@@ -70,7 +101,7 @@ def _build_concept_user_prompt(word: VocabWord) -> str:
     )
 
 
-async def plan_visual_concept(word: VocabWord) -> dict[str, str]:
+async def plan_visual_concept(word: VocabWord | _WordSnapshot) -> dict[str, str]:
     settings = get_settings()
     if not settings.llm_api_key.strip():
         raise RuntimeError("Server LLM API key not configured.")
@@ -119,7 +150,8 @@ async def synthesize_dk_style_image_bytes(image_prompt: str) -> bytes:
     async with httpx.AsyncClient(timeout=35.0) as client:
         sub = await client.post(DASHSCOPE_T2I_URL, headers=headers, json=payload)
         if sub.status_code >= 400:
-            raise RuntimeError(f"Bailian T2I HTTP {sub.status_code}: {sub.text[:220]}")
+            logger.warning("Bailian T2I HTTP %s: %s", sub.status_code, sub.text[:220])
+            raise RuntimeError(f"Bailian T2I HTTP {sub.status_code}")
         task_id = (sub.json().get("output") or {}).get("task_id")
         if not task_id:
             raise RuntimeError("Bailian T2I returned no task_id.")
@@ -139,7 +171,7 @@ async def synthesize_dk_style_image_bytes(image_prompt: str) -> bytes:
                     img_url = results[0]["url"]
                 break
             if st in ("FAILED", "CANCELED"):
-                raise RuntimeError(f"Bailian T2I task {st}: {out.get('message', '')}")
+                raise RuntimeError(f"Bailian T2I task {st}")
 
         if not img_url:
             raise RuntimeError("Bailian T2I timed out waiting for image URL.")
@@ -166,7 +198,7 @@ def save_word_webp(word_id: str, raw_bytes: bytes) -> str:
     return f"{settings.public_media_prefix.rstrip('/')}/words/{safe_id}.webp"
 
 
-async def generate_word_visual_bundle(word: VocabWord) -> dict[str, Any]:
+async def generate_word_visual_bundle(word: VocabWord | _WordSnapshot) -> dict[str, Any]:
     """
     Generate DK-style flat gouache illustration via Bailian wan2.2-t2i-flash
     + Chinese visual mnemonic caption. Falls back cleanly to text_only caption
@@ -180,11 +212,11 @@ async def generate_word_visual_bundle(word: VocabWord) -> dict[str, Any]:
     if concept["imagePrompt"]:
         try:
             raw_bytes = await synthesize_dk_style_image_bytes(concept["imagePrompt"])
-            image_url = save_word_webp(word.id, raw_bytes)
+            image_url = await asyncio.to_thread(save_word_webp, word.id, raw_bytes)
             kind = "wanx_dk"
             provider = get_settings().image_model
         except Exception:
-            # Clean graceful fallback to pure caption without ugly placeholder graphics
+            logger.warning("Wanx T2I synthesis failed for %s; falling back to caption", word.id)
             kind = "text_only"
             provider = "qwen_caption"
 
@@ -224,21 +256,99 @@ async def get_cached_visual(db: AsyncSession, word_id: str) -> WordVisualAsset |
     return row
 
 
-async def ensure_word_visual(db: AsyncSession, word: VocabWord) -> WordVisualAsset:
+async def _reserve_visual_quota(db: AsyncSession, user: User) -> str:
+    """Atomically check per-user daily visual limit (admin exempt) & global daily budget, then commit pending log."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    user_lock = get_user_visual_lock(user.id)
+    async with user_lock:
+        if settings.global_daily_visual_calls > 0:
+            global_used = await db.scalar(
+                select(func.count(AiUsageLog.id)).where(
+                    AiUsageLog.action == "visual",
+                    AiUsageLog.status.in_(["pending", "succeeded"]),
+                    AiUsageLog.created_at >= day_start,
+                )
+            )
+            if int(global_used or 0) >= settings.global_daily_visual_calls:
+                raise api_error(
+                    429,
+                    "GLOBAL_BUDGET_EXCEEDED",
+                    "今日全站 AI 配图额度已达上限，请明日再试。",
+                )
+
+        if user.role != "admin" and user.daily_visual_limit > 0:
+            user_used = await db.scalar(
+                select(func.count(AiUsageLog.id)).where(
+                    AiUsageLog.user_id == user.id,
+                    AiUsageLog.action == "visual",
+                    AiUsageLog.status.in_(["pending", "succeeded"]),
+                    AiUsageLog.created_at >= day_start,
+                )
+            )
+            if int(user_used or 0) >= user.daily_visual_limit:
+                raise api_error(
+                    429,
+                    "VISUAL_QUOTA_EXCEEDED",
+                    f"今日 {user.daily_visual_limit} 次 AI 配图额度已用完，明日重置。",
+                    {"dailyVisualUsed": int(user_used or 0), "dailyVisualLimit": user.daily_visual_limit},
+                )
+
+        usage_log = AiUsageLog(
+            user_id=user.id,
+            action="visual",
+            provider="server",
+            model=settings.image_model,
+            used_byok=False,
+            status="pending",
+        )
+        db.add(usage_log)
+        # Commit immediately to persist quota reservation and release SQLite lock before slow HTTP
+        await db.commit()
+        return usage_log.id
+
+
+async def ensure_word_visual(
+    db: AsyncSession, word: VocabWord, user: User | None = None
+) -> WordVisualAsset:
     cached = await get_cached_visual(db, word.id)
     if cached is not None:
         return cached
 
-    lock = _get_word_lock(word.id)
+    word_brief = _snapshot_word(word)
+    lock = _get_word_lock(word_brief.id)
     async with lock:
-        cached = await get_cached_visual(db, word.id)
+        cached = await get_cached_visual(db, word_brief.id)
         if cached is not None:
             return cached
 
-        bundle = await generate_word_visual_bundle(word)
-        existing = await db.get(WordVisualAsset, word.id)
+        usage_log_id: str | None = None
+        if user is not None:
+            usage_log_id = await _reserve_visual_quota(db, user)
+        else:
+            # Release any open SQLite read snapshot before slow external HTTP
+            await db.rollback()
+
+        t0 = time.monotonic()
+        try:
+            async with _VISUAL_SEMAPHORE:
+                bundle = await generate_word_visual_bundle(word_brief)
+        except Exception as exc:
+            logger.exception("Visual generation failed for word %s", word_brief.id)
+            if usage_log_id is not None:
+                log_row = await db.get(AiUsageLog, usage_log_id)
+                if log_row is not None:
+                    log_row.status = "failed"
+                    log_row.error_message = str(exc)[:500]
+                    log_row.latency_ms = int((time.monotonic() - t0) * 1000)
+                    await db.commit()
+            raise
+
+        existing = await db.get(WordVisualAsset, word_brief.id)
         if existing is None:
-            existing = WordVisualAsset(word_id=word.id)
+            existing = WordVisualAsset(word_id=word_brief.id)
             db.add(existing)
 
         existing.kind = bundle["kind"]
@@ -250,23 +360,83 @@ async def ensure_word_visual(db: AsyncSession, word: VocabWord) -> WordVisualAss
         existing.scene_concept = bundle["scene_concept"]
         existing.provider = bundle["provider"]
 
+        if usage_log_id is not None:
+            log_row = await db.get(AiUsageLog, usage_log_id)
+            if log_row is not None:
+                log_row.status = "succeeded"
+                log_row.provider = bundle["provider"]
+                log_row.latency_ms = int((time.monotonic() - t0) * 1000)
+
         await db.commit()
         await db.refresh(existing)
         return existing
 
 
-async def prewarm_word_visuals(
-    db: AsyncSession, word_ids: list[str]
+async def get_cached_visuals_batch(
+    db: AsyncSession, word_ids: list[str], user: User | None = None
 ) -> dict[str, WordVisualOut]:
+    """Read-only batch lookup of already cached visuals for words visible to the caller."""
     unique_ids = list(dict.fromkeys([w.strip() for w in word_ids if w.strip()]))[:12]
     if not unique_ids:
         return {}
 
-    words = (await db.scalars(select(VocabWord).where(VocabWord.id.in_(unique_ids)))).all()
+    vis_stmt = select(VocabWord.id).where(
+        VocabWord.id.in_(unique_ids),
+        or_(
+            VocabWord.owner_user_id.is_(None),
+            VocabWord.owner_user_id == user.id if user else False,
+        ),
+    )
+    visible_ids = set((await db.scalars(vis_stmt)).all())
+    if not visible_ids:
+        return {}
+
+    existing_rows = (
+        await db.scalars(
+            select(WordVisualAsset).where(WordVisualAsset.word_id.in_(list(visible_ids)))
+        )
+    ).all()
+    existing_map = {a.word_id: a for a in existing_rows if a.provider != "qwen-svg"}
+
+    return {wid: asset_to_out(wid, existing_map.get(wid)) for wid in unique_ids if wid in visible_ids}
+
+
+async def prewarm_word_visuals(
+    db: AsyncSession,
+    word_ids: list[str],
+    *,
+    user: User | None = None,
+    generate: bool = False,
+) -> dict[str, WordVisualOut]:
+    """
+    When generate=False (default): read-only cache batch lookup (never spends quota or calls Wanx).
+    When generate=True: requires authenticated user, enforces per-user & global daily quotas,
+    uses global _VISUAL_SEMAPHORE(2), and logs each generated image to AiUsageLog(action="visual").
+    """
+    if not generate:
+        return await get_cached_visuals_batch(db, word_ids, user=user)
+
+    if user is None:
+        raise api_error(401, "AUTH_REQUIRED", "请先登录后再生成联想配图。")
+
+    unique_ids = list(dict.fromkeys([w.strip() for w in word_ids if w.strip()]))[:12]
+    if not unique_ids:
+        return {}
+
+    words = (
+        await db.scalars(
+            select(VocabWord).where(
+                VocabWord.id.in_(unique_ids),
+                or_(VocabWord.owner_user_id.is_(None), VocabWord.owner_user_id == user.id),
+            )
+        )
+    ).all()
     word_map = {w.id: w for w in words}
 
     existing_rows = (
-        await db.scalars(select(WordVisualAsset).where(WordVisualAsset.word_id.in_(unique_ids)))
+        await db.scalars(
+            select(WordVisualAsset).where(WordVisualAsset.word_id.in_(list(word_map.keys())))
+        )
     ).all()
     existing_map = {a.word_id: a for a in existing_rows if a.provider != "qwen-svg"}
 
@@ -274,53 +444,40 @@ async def prewarm_word_visuals(
     to_generate: list[VocabWord] = []
 
     for wid in unique_ids:
+        if wid not in word_map:
+            continue
         if wid in existing_map:
             results[wid] = asset_to_out(wid, existing_map[wid])
-        elif wid in word_map:
+        else:
             to_generate.append(word_map[wid])
 
     if not to_generate:
         return results
 
-    async def _gen_one(w: VocabWord) -> tuple[VocabWord, dict[str, Any] | None]:
-        async with _PREWARM_SEMAPHORE:
-            try:
-                bundle = await generate_word_visual_bundle(w)
-                return (w, bundle)
-            except Exception:
-                return (w, None)
-
-    generated = await asyncio.gather(*[_gen_one(w) for w in to_generate])
-
-    for w, bundle in generated:
-        if bundle is None:
+    # Respect remaining user/global quota and generate sequentially through ensure_word_visual
+    # (which enforces singleflight, global semaphore, quota reservation & short DB transactions)
+    for w in to_generate:
+        try:
+            asset = await ensure_word_visual(db, w, user=user)
+            results[w.id] = asset_to_out(w.id, asset)
+        except Exception as exc:
+            # Stop generating further items on quota/budget exhaustion
+            detail = getattr(exc, "detail", None)
+            err_code = detail.get("error", {}).get("code") if isinstance(detail, dict) else None
+            if err_code in ("VISUAL_QUOTA_EXCEEDED", "GLOBAL_BUDGET_EXCEEDED"):
+                if not any(v.status == "ready" for v in results.values()):
+                    raise
+                results[w.id] = WordVisualOut(wordId=w.id, status="missing")
+                break
             results[w.id] = WordVisualOut(wordId=w.id, status="missing")
-            continue
-        lock = _get_word_lock(w.id)
-        async with lock:
-            row = await db.get(WordVisualAsset, w.id)
-            if row is None:
-                row = WordVisualAsset(word_id=w.id)
-                db.add(row)
-            if row.provider in ("dk_book", get_settings().image_model):
-                results[w.id] = asset_to_out(w.id, row)
-                continue
-            row.kind = bundle["kind"]
-            row.image_url = bundle["image_url"]
-            row.plate_url = bundle["plate_url"]
-            row.dk_title = bundle["dk_title"]
-            row.svg_markup = ""
-            row.mnemonic_caption = bundle["mnemonic_caption"]
-            row.scene_concept = bundle["scene_concept"]
-            row.provider = bundle["provider"]
-            await db.commit()
-            await db.refresh(row)
-            results[w.id] = asset_to_out(w.id, row)
+
+    for w in to_generate:
+        results.setdefault(w.id, WordVisualOut(wordId=w.id, status="missing"))
 
     return results
 
 
-async def prewarm_builtin_word_visuals(db: AsyncSession) -> dict[str, int]:
+async def prewarm_builtin_word_visuals(db: AsyncSession, admin_user: User | None = None) -> dict[str, int]:
     episodes = (await db.scalars(select(Episode).where(Episode.source == "builtin"))).all()
     all_ids: list[str] = []
     for ep in episodes:
@@ -339,7 +496,7 @@ async def prewarm_builtin_word_visuals(db: AsyncSession) -> dict[str, int]:
 
     for i in range(0, len(missing_ids), 6):
         chunk = missing_ids[i : i + 6]
-        out = await prewarm_word_visuals(db, chunk)
+        out = await prewarm_word_visuals(db, chunk, user=admin_user, generate=True)
         for wid in chunk:
             if out.get(wid) and out[wid].status == "ready" and out[wid].imageUrl:
                 newly_generated += 1

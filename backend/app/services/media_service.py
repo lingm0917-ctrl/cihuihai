@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import io
+from pathlib import Path
 import re
 from fastapi import UploadFile, status
 from PIL import Image
@@ -16,6 +18,16 @@ DEFAULT_GRADIENT = (
     "radial-gradient(circle at 65% 30%, rgba(245,158,11,0.22), transparent 55%), "
     "linear-gradient(160deg, #162033 0%, #0B1020 100%)"
 )
+
+
+def _optimize_scene_to_webp(raw_bytes: bytes, out_file: Path) -> tuple[int, int, float]:
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    img.thumbnail((1280, 720), Image.Resampling.LANCZOS)
+    tmp_file = out_file.with_suffix(".tmp.webp")
+    img.save(tmp_file, format="WEBP", quality=82, method=6)
+    tmp_file.replace(out_file)
+    size_kb = round(out_file.stat().st_size / 1024, 1)
+    return img.width, img.height, size_kb
 
 
 async def upload_and_optimize_scene(
@@ -38,17 +50,15 @@ async def upload_and_optimize_scene(
     if len(raw_bytes) > 15 * 1024 * 1024:
         raise api_error(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "FILE_TOO_LARGE", "图片大小不能超过 15 MB。")
 
+    settings = get_settings()
+    out_file = settings.media_path / "scenes" / f"{key}.webp"
     try:
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        width, height, size_kb = await asyncio.to_thread(
+            _optimize_scene_to_webp, raw_bytes, out_file
+        )
     except Exception:
         raise api_error(status.HTTP_400_BAD_REQUEST, "INVALID_IMAGE", "无法解析上传的图片文件。")
 
-    # Normalize cleanly to max 1280x720 while preserving aspect ratio
-    img.thumbnail((1280, 720), Image.Resampling.LANCZOS)
-    settings = get_settings()
-    out_file = settings.media_path / "scenes" / f"{key}.webp"
-    img.save(out_file, format="WEBP", quality=82, method=6)
-    size_kb = round(out_file.stat().st_size / 1024, 1)
     media_url = f"{settings.public_media_prefix.rstrip('/')}/scenes/{key}.webp"
 
     existing = await db.get(SceneAsset, key)
@@ -60,8 +70,8 @@ async def upload_and_optimize_scene(
             prompt_summary=prompt_summary,
             mood_affinity=mood_affinity,
             fallback_gradient=DEFAULT_GRADIENT,
-            width=img.width,
-            height=img.height,
+            width=width,
+            height=height,
             size_kb=size_kb,
         )
         db.add(existing)
@@ -70,8 +80,8 @@ async def upload_and_optimize_scene(
         existing.media_url = media_url
         existing.prompt_summary = prompt_summary
         existing.mood_affinity = mood_affinity
-        existing.width = img.width
-        existing.height = img.height
+        existing.width = width
+        existing.height = height
         existing.size_kb = size_kb
 
     await db.commit()

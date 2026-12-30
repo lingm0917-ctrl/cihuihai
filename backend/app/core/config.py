@@ -21,18 +21,30 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/lexiquest.db"
 
     jwt_secret: str = "dev-only-change-in-production-jwt-secret"
-    access_token_expire_minutes: int = 30
+    access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
-    registration_mode: str = "open"  # "open" | "invite_only"
+    registration_mode: str = "invite_only"  # "open" | "invite_only"
     invite_codes: str = "CHANGE_ME_INVITE"
 
     admin_username: str = "admin"
     admin_password: str = "CHANGE_ME_ADMIN_PASSWORD"
 
-    # 0 = unlimited by default
-    default_daily_ai_limit: int = 0
-    default_monthly_ai_limit: int = 0
+    # 0 = unlimited; public beta defaults enforce strict cost control
+    default_daily_ai_limit: int = 5
+    default_monthly_ai_limit: int = 60
+    default_daily_visual_limit: int = 5
+    default_daily_lookup_limit: int = 20
+    global_daily_ai_calls: int = 300
+    global_daily_visual_calls: int = 100
+
+    byok_allowed_hosts: str = (
+        "dashscope.aliyuncs.com,"
+        "api.deepseek.com,"
+        "api.openai.com,"
+        "generativelanguage.googleapis.com,"
+        "openrouter.ai"
+    )
 
     llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     llm_api_key: str = ""
@@ -49,6 +61,10 @@ class Settings(BaseSettings):
     @property
     def invite_code_set(self) -> set[str]:
         return {c.strip() for c in self.invite_codes.split(",") if c.strip()}
+
+    @property
+    def byok_allowed_host_set(self) -> set[str]:
+        return {h.strip().lower() for h in self.byok_allowed_hosts.split(",") if h.strip()}
 
     @property
     def cors_origin_list(self) -> list[str]:

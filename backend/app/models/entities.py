@@ -38,8 +38,10 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # 0 = unlimited
-    daily_ai_limit: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    monthly_ai_limit: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    daily_ai_limit: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    monthly_ai_limit: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    daily_visual_limit: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     xp: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     streak_days: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -176,7 +178,10 @@ class UserWordProgress(Base):
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True, nullable=False
     )
 
-    __table_args__ = (Index("ix_uwp_user_due", "user_id", "due_at"),)
+    __table_args__ = (
+        Index("ix_uwp_user_due", "user_id", "due_at"),
+        Index("ix_uwp_user_updated", "user_id", "updated_at"),
+    )
 
 
 class UserEpisodeCompletion(Base):
@@ -202,6 +207,7 @@ class AiUsageLog(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    action: Mapped[str] = mapped_column(String(24), default="episode", index=True, nullable=False)
     episode_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
     provider: Mapped[str] = mapped_column(String(64), default="openai-compat", nullable=False)
     model: Mapped[str] = mapped_column(String(96), default="", nullable=False)
@@ -213,6 +219,17 @@ class AiUsageLog(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True, nullable=False
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_ai_usage_user_byok_status_created",
+            "user_id",
+            "used_byok",
+            "status",
+            "created_at",
+        ),
+        Index("ix_ai_usage_action_status_created", "action", "status", "created_at"),
     )
 
 
@@ -267,3 +284,5 @@ class WordVisualAsset(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+    __table_args__ = (Index("ix_wva_dk_title_page", "dk_title", "dk_page"),)

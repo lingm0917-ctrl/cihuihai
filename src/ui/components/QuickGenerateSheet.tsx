@@ -145,10 +145,11 @@ export function QuickGenerateSheet({
               <div className="mt-3.5">
                 <input
                   type="text"
+                  maxLength={80}
                   disabled={submitting}
                   value={hook}
                   onChange={(e) => setHook(e.target.value)}
-                  placeholder="可选一句话设定：如“深夜博物馆停电后的失窃案”"
+                  placeholder="可选一句话设定（最多 80 字）：如“深夜博物馆停电后的失窃案”"
                   className="lg-input h-10 w-full rounded-2xl px-3.5 text-xs placeholder:text-[#86868B]"
                 />
               </div>

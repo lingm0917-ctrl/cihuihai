@@ -101,6 +101,7 @@ export function LexiconPage() {
     cloudEpisodes,
     wordVisuals,
     visualLoadingIds,
+    visualErrors,
     getChapters,
     getAllWords,
     getAllWordMap,
@@ -109,7 +110,8 @@ export function LexiconPage() {
     setActiveTab,
     clearLexiconChapterJump,
     loadChapterWords,
-    ensureWordVisual,
+    loadCachedWordVisual,
+    generateWordVisual,
     lookupAndAddWordToDb,
     setAuthModalOpen,
     manualMarkWord
@@ -476,13 +478,13 @@ export function LexiconPage() {
     return rich ?? bookWords[0] ?? null;
   }, [backlinkIndex, bookWords, focusWord, recentRailWords]);
 
-  // Auto-load visual mnemonic & verified semantic graph ONCE when viewing Screen 3 or Freeform Canvas
+  // Load ALREADY-CACHED visual only when viewing Screen 3 (never silently trigger Wanx generation!)
   const activeFocusWordId = activeFocusWord?.id ?? null;
   useEffect(() => {
     if (view !== "note" || !activeFocusWordId || !cloudOnline) return;
     if (useAppStore.getState().wordVisuals[activeFocusWordId]?.status === "ready") return;
-    void ensureWordVisual(activeFocusWordId);
-  }, [activeFocusWordId, cloudOnline, ensureWordVisual, view]);
+    void loadCachedWordVisual(activeFocusWordId);
+  }, [activeFocusWordId, cloudOnline, loadCachedWordVisual, view]);
 
   useEffect(() => {
     if ((view !== "note" && !freeformOpen) || !activeFocusWordId || !cloudOnline) return;
@@ -858,7 +860,8 @@ export function LexiconPage() {
                 loading={Boolean(visualLoadingIds[word.id])}
                 stage={2}
                 compact
-                onRequestGenerate={() => void ensureWordVisual(word.id)}
+                errorMessage={visualErrors[word.id]}
+                onRequestGenerate={() => void generateWordVisual(word.id)}
               />
             )}
 

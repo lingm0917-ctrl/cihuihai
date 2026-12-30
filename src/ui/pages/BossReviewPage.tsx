@@ -27,7 +27,8 @@ function buildQuestion(pool: VocabWord[], allWords: VocabWord[], index: number):
 }
 
 export function BossReviewPage() {
-  const { preferences, getAllWords, getDueReviewWords, recordBossReviewAnswer } = useAppStore();
+  const { preferences, getAllWords, getDueReviewWords, recordBossReviewAnswer, flushDebouncedSync } =
+    useAppStore();
   const allWords = getAllWords();
   const duePool = useMemo(() => getDueReviewWords(), [getDueReviewWords]);
 
@@ -52,6 +53,19 @@ export function BossReviewPage() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [phase, secondsLeft]);
+
+  // Flush batched debounced boss answers once battle concludes or user leaves page
+  useEffect(() => {
+    if (phase === "done") {
+      void flushDebouncedSync();
+    }
+  }, [phase, flushDebouncedSync]);
+
+  useEffect(() => {
+    return () => {
+      void flushDebouncedSync();
+    };
+  }, [flushDebouncedSync]);
 
   const startBattle = () => {
     if (duePool.length < 4) return;

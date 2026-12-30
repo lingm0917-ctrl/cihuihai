@@ -1,20 +1,55 @@
 from __future__ import annotations
 
 import re
+import time
+from urllib.parse import quote
+
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Chapter, GlossCache, VocabWord
+from app.models.entities import Chapter, GlossCache, VocabWord, utcnow
 from app.schemas.contracts import GlossResponse
 from app.services.word_visual_service import asset_to_out, get_cached_visual
 
+STRICT_GLOSS_WORD_RE = re.compile(r"^[a-zA-Z][a-zA-Z'-]{0,40}$")
+NEGATIVE_CACHE_TTL_SECONDS = 300.0
+MAX_NEGATIVE_CACHE_KEYS = 5_000
+MAX_GLOSS_CACHE_ROWS = 50_000
+
+_not_found_cache: dict[str, float] = {}
+
+
+def _is_negatively_cached(query: str) -> bool:
+    now = time.monotonic()
+    exp = _not_found_cache.get(query)
+    if exp is None:
+        return False
+    if now >= exp:
+        _not_found_cache.pop(query, None)
+        return False
+    return True
+
+
+def _mark_negatively_cached(query: str) -> None:
+    now = time.monotonic()
+    if len(_not_found_cache) >= MAX_NEGATIVE_CACHE_KEYS:
+        expired = [k for k, exp in _not_found_cache.items() if exp <= now]
+        for k in expired:
+            _not_found_cache.pop(k, None)
+        if len(_not_found_cache) >= MAX_NEGATIVE_CACHE_KEYS:
+            oldest = sorted(_not_found_cache.items(), key=lambda kv: kv[1])
+            for k, _ in oldest[: max(1, MAX_NEGATIVE_CACHE_KEYS // 10)]:
+                _not_found_cache.pop(k, None)
+    _not_found_cache[query] = now + NEGATIVE_CACHE_TTL_SECONDS
+
 
 def lemma_candidates(raw_surface: str) -> list[str]:
-    cleaned = re.sub(r"[’']", "'", raw_surface)
+    cleaned = re.sub(r"[’']", "'", raw_surface or "")
     cleaned = re.sub(r"^[^a-zA-Z]+|[^a-zA-Z]+$", "", cleaned)
     cleaned = re.sub(r"'(s|re|ll|ve|d|m|t)$", "", cleaned, flags=re.IGNORECASE).lower()
-    if not cleaned:
+    if not cleaned or not STRICT_GLOSS_WORD_RE.match(cleaned):
         return []
     out: list[str] = [cleaned]
     if cleaned.endswith("ies") and len(cleaned) > 4:
@@ -35,13 +70,52 @@ def lemma_candidates(raw_surface: str) -> list[str]:
         out.extend([base, base + "e"])
         if len(base) >= 3 and base[-1] == base[-2]:
             out.append(base[:-1])
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys([c for c in out if STRICT_GLOSS_WORD_RE.match(c)]))
+
+
+async def _upsert_gloss_cache(
+    db: AsyncSession,
+    *,
+    lemma: str,
+    pos: str,
+    en_def: str,
+    phonetic: str | None,
+) -> None:
+    total = int((await db.scalar(select(func.count(GlossCache.lemma)))) or 0)
+    if total >= MAX_GLOSS_CACHE_ROWS:
+        oldest_lemmas = (
+            await db.scalars(
+                select(GlossCache.lemma)
+                .order_by(GlossCache.updated_at.asc())
+                .limit(max(1, total - MAX_GLOSS_CACHE_ROWS + 500))
+            )
+        ).all()
+        if oldest_lemmas:
+            await db.execute(delete(GlossCache).where(GlossCache.lemma.in_(list(oldest_lemmas))))
+
+    stmt = (
+        sqlite_insert(GlossCache)
+        .values(
+            lemma=lemma,
+            pos=pos,
+            zh=None,
+            en=en_def,
+            phonetic=phonetic,
+            source="online_dict",
+            updated_at=utcnow(),
+        )
+        .on_conflict_do_nothing(index_elements=["lemma"])
+    )
+    await db.execute(stmt)
+    await db.commit()
 
 
 async def lookup_gloss(db: AsyncSession, surface: str) -> GlossResponse:
     cands = lemma_candidates(surface)
     if not cands:
-        return GlossResponse(surface=surface, lemma=surface.lower(), pos="", source="not_found")
+        return GlossResponse(
+            surface=surface[:80], lemma=(surface or "").strip().lower()[:41], pos="", source="not_found"
+        )
 
     # 1. Match official vocabulary bank (IELTS 22 + DK 10,000) and attach cached DK/Wanx visual
     word_rows = (
@@ -94,12 +168,19 @@ async def lookup_gloss(db: AsyncSession, surface: str) -> GlossResponse:
             source=c.source,
         )
 
-    # 3. Online Free Dictionary API fallback + persist to gloss_cache
+    # 3. Online Free Dictionary API fallback + conflict-safe persist to gloss_cache
     query = cands[0]
+    if not STRICT_GLOSS_WORD_RE.match(query) or _is_negatively_cached(query):
+        return GlossResponse(surface=surface, lemma=query, pos="", source="not_found")
+
+    # Release SQLite read transaction BEFORE slow external HTTP call
+    await db.rollback()
+
     try:
+        safe_query = quote(query, safe="")
         async with httpx.AsyncClient(timeout=6.0) as client:
             resp = await client.get(
-                f"https://api.dictionaryapi.dev/api/v2/entries/en/{query}"
+                f"https://api.dictionaryapi.dev/api/v2/entries/en/{safe_query}"
             )
         if resp.status_code == 200:
             data = resp.json()
@@ -116,18 +197,14 @@ async def lookup_gloss(db: AsyncSession, surface: str) -> GlossResponse:
                         phonetic = p["text"]
                         break
             if en_def:
-                lemma = (first.get("word") or query).lower()
-                db.add(
-                    GlossCache(
-                        lemma=lemma,
-                        pos=pos,
-                        zh=None,
-                        en=en_def,
-                        phonetic=phonetic,
-                        source="online_dict",
-                    )
+                lemma = (first.get("word") or query).strip().lower()[:96]
+                await _upsert_gloss_cache(
+                    db,
+                    lemma=lemma,
+                    pos=pos[:24],
+                    en_def=en_def,
+                    phonetic=phonetic[:96] if phonetic else None,
                 )
-                await db.commit()
                 return GlossResponse(
                     surface=surface,
                     lemma=lemma,
@@ -139,4 +216,5 @@ async def lookup_gloss(db: AsyncSession, surface: str) -> GlossResponse:
     except Exception:
         pass
 
+    _mark_negatively_cached(query)
     return GlossResponse(surface=surface, lemma=query, pos="", source="not_found")

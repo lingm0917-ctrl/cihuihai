@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ErrorBody(BaseModel):
@@ -44,6 +45,8 @@ class AiQuotaResponse(BaseModel):
     dailyLimit: int  # 0 means unlimited
     monthlyUsed: int
     monthlyLimit: int  # 0 means unlimited
+    dailyVisualUsed: int = 0
+    dailyVisualLimit: int = 5
     defaultModel: str
     serverLlmConfigured: bool
 
@@ -151,7 +154,7 @@ class CustomVocabItemIn(BaseModel):
 
 
 class CustomVocabImportRequest(BaseModel):
-    words: list[CustomVocabItemIn]
+    words: list[CustomVocabItemIn] = Field(default_factory=list, max_length=200)
 
 
 # ==================== Sync ====================
@@ -177,11 +180,20 @@ class EpisodeCompletionDTO(BaseModel):
 
 class SyncDeltaRequest(BaseModel):
     sinceCursor: str | None = None
-    wordProgressChanges: list[WordProgressDTO] = Field(default_factory=list)
-    completedEpisodes: list[EpisodeCompletionDTO] = Field(default_factory=list)
-    customWords: list[CustomVocabItemIn] = Field(default_factory=list)
+    wordProgressChanges: list[WordProgressDTO] = Field(default_factory=list, max_length=500)
+    completedEpisodes: list[EpisodeCompletionDTO] = Field(default_factory=list, max_length=200)
+    customWords: list[CustomVocabItemIn] = Field(default_factory=list, max_length=200)
     stats: UserStatsPayload | None = None
     preferences: dict[str, Any] | None = None
+
+    @field_validator("preferences")
+    @classmethod
+    def _validate_preferences_size(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is not None:
+            encoded = json.dumps(v, ensure_ascii=False).encode("utf-8")
+            if len(encoded) > 16 * 1024:
+                raise ValueError("preferences payload exceeds 16 KB limit")
+        return v
 
 
 class SyncDeltaResponse(BaseModel):
@@ -209,7 +221,7 @@ class ByokConfig(BaseModel):
 class GenerateEpisodeRequest(BaseModel):
     chapterId: str
     genre: Literal["mystery", "survival", "scifi", "sitcom", "business"] = "mystery"
-    userCustomHook: str | None = Field(default=None, max_length=240)
+    userCustomHook: str | None = Field(default=None, max_length=80)
     newWordCount: int = Field(default=6, ge=4, le=10)
     maxReviewCount: int = Field(default=2, ge=0, le=4)
     byok: ByokConfig | None = None
@@ -253,6 +265,7 @@ class WordLookupAndAddResponse(BaseModel):
 
 class WordVisualPrewarmRequest(BaseModel):
     wordIds: list[str] = Field(min_length=1, max_length=12)
+    generate: bool = False
 
 
 class WordVisualPrewarmResponse(BaseModel):

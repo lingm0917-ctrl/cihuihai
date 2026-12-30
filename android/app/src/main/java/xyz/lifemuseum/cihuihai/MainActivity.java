@@ -36,8 +36,9 @@ public class MainActivity extends BridgeActivity {
     /**
      * Purge any stale WebView Service Worker cache directory when upgrading versions,
      * preserving LocalStorage / IndexedDB user progress and auth tokens untouched.
+     * Returns true ONLY when the app versionCode changed (upgrade / fresh install).
      */
-    private void purgeStaleServiceWorkerOnUpgrade() {
+    private boolean purgeStaleServiceWorkerOnUpgrade() {
         try {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             int lastCode = prefs.getInt(KEY_LAST_VERSION_CODE, -1);
@@ -49,15 +50,17 @@ public class MainActivity extends BridgeActivity {
                 deleteRecursive(new File(webViewDir, "Default/Service Worker"));
                 deleteRecursive(new File(webViewDir, "Service Worker"));
                 prefs.edit().putInt(KEY_LAST_VERSION_CODE, currentCode).apply();
+                return true;
             }
         } catch (Throwable ignored) {
             // Non-fatal: JS sw.js kill-switch remains as second safety net
         }
+        return false;
     }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        purgeStaleServiceWorkerOnUpgrade();
+        boolean upgraded = purgeStaleServiceWorkerOnUpgrade();
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
@@ -86,7 +89,9 @@ public class MainActivity extends BridgeActivity {
         }
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
-            this.bridge.getWebView().clearCache(true);
+            if (upgraded) {
+                this.bridge.getWebView().clearCache(true);
+            }
             WebSettings settings = this.bridge.getWebView().getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setDomStorageEnabled(true);
